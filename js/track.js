@@ -18,6 +18,10 @@
  * The cells are not judged here. The engine (engine.js) decides after the scan which cells showed steady
  * skin and how much each one counts.
  *
+ * The two movement rules of the page are here as well, so that they can be checked without a camera
+ * (tests/test_moving.js): is the face moving (the "Hold still" message), and has it kept its place
+ * (the minute starts again when it has not).
+ *
  * Works in the browser (window.TwinTrack) and in Node (require), so the same code is tested on videos
  * with known answers. Nothing here touches the camera or the page.
  */
@@ -49,6 +53,68 @@
   var MARGIN = 6, STRIDE = 2, MX = [], MY = [];
   (function () { for (var y = MARGIN; y < CH - MARGIN; y += STRIDE) for (var x = MARGIN; x < CW - MARGIN; x += STRIDE) { MX.push(x); MY.push(y); } })();
   var NM = MX.length;
+
+  /*
+   * Is the face moving? (the "Hold still" message)
+   *   moving = speed of the point between the eyes, in face widths a second, averaged over about 0.4 s
+   *   the message comes on when moving is over 0.25 and goes off again when it is under 0.15
+   * Up to version 2.2 the message went by the speed between two single frames (over 0.2). A phone held in
+   * the hand shakes by a pixel or two from frame to frame without going anywhere, and that alone reaches 0.2:
+   * on a real phone scan of 2026-12-02 that gave a clear reading, single frames were over 0.2 one time in a
+   * hundred and the message switched on or off 14 times in the minute. Averaged over 0.4 s the same scan
+   * never passed 0.09, while the two scans of that day in which the person really moved reached 0.58 and 0.69.
+   */
+  var MOVING = { OVER_S: 0.4, ON: 0.25, OFF: 0.15 };
+  function movingNext(moving, speed, dt) { return dt > 0 ? moving + (1 - Math.exp(-dt / MOVING.OVER_S)) * (speed - moving) : moving; }    // dt in seconds
+  function isMoving(moving, wasMoving) { return wasMoving ? moving >= MOVING.OFF : moving > MOVING.ON; }
+
+  /*
+   * Has the face kept its place during the scan? Given a look at the face every tenth of a second (the point
+   * between the eyes and the width of the face, in camera pixels), it says when the face has shifted.
+   *   place   = where the face has been lately: the average of the first second, which then follows the
+   *             face slowly (in about 8 seconds), so the slow drift of a phone held in the hand is not a shift
+   *   shifted = the face is more than 10% of its width away from that place, or more than 8% bigger or
+   *             smaller (nearer or farther), for half a second. The place stands still while the face is away.
+   * Where the limits come from (real scans of 2026-12-02): in the three steady scans, two of which gave a
+   * reading, the face never went more than 4% of its width or 2% of its size from the place. In the two scans
+   * that gave no reading because the person moved, it went 26% to 28% of its width away within two seconds,
+   * 9 and 13 seconds into the minute, and the light on the skin changed by a fifth as it did.
+   * Made-up traces: a drift of 40% of the width over the minute, or a sway of 4% each way, is not a shift;
+   * a step of 12% within a second is.
+   */
+  var STEADY = { PLACE: 0.10, SIZE: 0.08, FOR_MS: 500, FIRST_MS: 1000, FOLLOW_S: 8 };
+  function steadiness() {
+    var place = null, start = null, sum = [0, 0, 0, 0], t0 = null, last = 0, since = 0, most = 0, mostStart = 0;
+    return {
+      // one look; returns true when the face has shifted
+      look: function (tMs, x, y, width) {
+        if (!(width > 0)) return false;
+        if (t0 == null) t0 = tMs;
+        if (!place) {
+          sum[0] += x; sum[1] += y; sum[2] += width; sum[3]++;
+          if (tMs - t0 >= STEADY.FIRST_MS && sum[3] >= 3) {
+            place = { x: sum[0] / sum[3], y: sum[1] / sum[3], w: sum[2] / sum[3] };
+            start = { x: place.x, y: place.y, w: place.w };
+          }
+          last = tMs; return false;
+        }
+        var away = Math.hypot(x - place.x, y - place.y) / place.w, grown = Math.abs(width / place.w - 1);
+        var fromStart = Math.hypot(x - start.x, y - start.y) / start.w;
+        if (away > most) most = away;
+        if (fromStart > mostStart) mostStart = fromStart;
+        if (away > STEADY.PLACE || grown > STEADY.SIZE) { if (!since) since = tMs; }
+        else {
+          since = 0;
+          var a = 1 - Math.exp(-(tMs - last) / 1000 / STEADY.FOLLOW_S);
+          place.x += a * (x - place.x); place.y += a * (y - place.y); place.w += a * (width - place.w);
+        }
+        last = tMs;
+        return !!since && tMs - since >= STEADY.FOR_MS;
+      },
+      // for the scan record: the farthest the face went from its place, and from where it started (shares of its width)
+      farthest: function () { return place ? { from_place: Math.round(most * 1000) / 1000, from_start: Math.round(mostStart * 1000) / 1000 } : null; }
+    };
+  }
 
   /*
    * Shrink part of a camera picture to the working picture, counting every camera pixel for exactly the
@@ -150,7 +216,7 @@
     var II = [new Float64Array((CW + 1) * (CH + 1)), new Float64Array((CW + 1) * (CH + 1)), new Float64Array((CW + 1) * (CH + 1))];
     var frames = 0, sinceRemember = 0, lastT = null, bad = 0;
     var recording = false, rec = null;
-    var live = { ok: false, x: 0, y: 0, d: 0, shift: 0, speed: 0, fit: 0, colour: [0, 0, 0], brightness: 0 };
+    var live = { ok: false, x: 0, y: 0, d: 0, shift: 0, speed: 0, moving: 0, fit: 0, colour: [0, 0, 0], brightness: 0 };
     var cellNow = new Float32Array(NC * 3), cellOk = new Uint8Array(NC);
 
     function aim(g) { aimed = g ? { ex: g.ex, ey: g.ey, d: g.d } : null; if (!win && aimed) { win = { ex: aimed.ex, ey: aimed.ey, d: aimed.d }; T = null; } }
@@ -275,7 +341,9 @@
       // new shift = s * old shift + s * O + (window move) - O ; grow-and-turn is multiplied by s
       sx = s * sx + s * OX + dxw - OX; sy = s * sy + s * OY + dyw - OY; mr *= s; mi *= s;
       // the remembered picture stays as it is: only the description of where it sits has changed
-      live.speed = dt > 0 ? Math.hypot(fx - live.x, fy - live.y) / (fd * 2.3) / dt : 0;       // face widths a second
+      live.speed = dt > 0 ? Math.hypot(fx - live.x, fy - live.y) / (fd * 2.3) / dt : 0;       // face widths a second, between this frame and the last
+      // the same averaged over about 0.4 s: what the page goes by for its "Hold still" message (see MOVING)
+      live.moving = movingNext(live.moving, live.speed, dt);
       live.x = fx; live.y = fy; live.d = fd;
       win.ex = nex; win.ey = ney; win.d = nd;
     }
@@ -289,7 +357,7 @@
       reduce(src, sw, sh, ox, oy, k, img);
       for (var q = 0; q < CW * CH; q++) L[q] = 0.299 * img.R[q] + 0.587 * img.G[q] + 0.114 * img.B[q];
       var fit = 0, fresh = false;
-      if (!T) { mr = 1; mi = 0; sx = 0; sy = 0; live.iMean = 0; live.iStd = 1; remember(1); cut = 1e9; fresh = true; live.x = win.ex; live.y = win.ey; live.d = win.d; }
+      if (!T) { mr = 1; mi = 0; sx = 0; sy = 0; live.iMean = 0; live.iStd = 1; remember(1); cut = 1e9; fresh = true; live.x = win.ex; live.y = win.ey; live.d = win.d; live.moving = 0; }
       else fit = match();
       var scale = Math.sqrt(mr * mr + mi * mi), shift = Math.hypot(sx, sy);
       // the face is lost when the picture no longer fits, or the answer is far outside what a held face can do
@@ -344,5 +412,6 @@
              count: function () { return rec ? rec.n : 0; } };
   }
 
-  return { create: create, reduce: reduce, CW: CW, CH: CH, PX: PX, LAYOUT: LAYOUT, CELLS: NC, COLS: COLS, EX: EX, EY: EY, WIN: WIN };
+  return { create: create, reduce: reduce, CW: CW, CH: CH, PX: PX, LAYOUT: LAYOUT, CELLS: NC, COLS: COLS, EX: EX, EY: EY, WIN: WIN,
+           MOVING: MOVING, movingNext: movingNext, isMoving: isMoving, STEADY: STEADY, steadiness: steadiness };
 });

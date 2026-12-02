@@ -8,7 +8,7 @@
  */
 (function () {
   'use strict';
-  var cfg = window.TWIN_CONFIG, Cam = window.TwinCamera, Store = window.TwinStore, Report = window.TwinReport, Calc = window.TwinCalc;
+  var cfg = window.TWIN_CONFIG, Cam = window.TwinCamera, Track = window.TwinTrack, Store = window.TwinStore, Report = window.TwinReport, Calc = window.TwinCalc;
   var $ = function (id) { return document.getElementById(id); };
   var state = { person: null, attempt: 0, scan: null, res: null, model: null, head: null, scanId: '', startEpoch: 0, live: null, cond: null, org: '' };
   window.TwinScanState = state;                    // read by the automated tests
@@ -117,8 +117,20 @@
     dark: 'Too dark. Face a window or switch on a light', backlit: 'Your face is in shade. Turn to face a window or a lamp',
     bright: 'Too bright. Move out of direct light', still: 'Hold still', ok: 'Good. Hold still'
   };
-  var phase = 'idle', okSince = 0, phaseAt = 0, lostSince = 0, openedAt = 0, wakeLock = null, traceBuf = [], rafId = 0;
+  var phase = 'idle', okSince = 0, badSince = 0, phaseAt = 0, lostSince = 0, openedAt = 0, wakeLock = null, traceBuf = [], rafId = 0;
   var condSum = null;
+  /*
+   * The face must keep its place during the minute. If it shifts, the minute starts again at once and the
+   * person is told, in place of a scan that runs to the end and then gives no reading. What counts as a shift
+   * is worked out in track.js (steadiness): more than 10% of the width of the face away from where it has
+   * been lately, or 8% nearer or farther, for half a second. Slow drift of a phone held in the hand is followed
+   * and is not a shift.
+   * The minute is started again at most twice. After that the scan runs to its end whatever happens, so
+   * nobody is kept in front of the camera for more than about three minutes.
+   */
+  var AGAIN_MOST = 2, AGAIN_TEXT = 'Your face moved. The minute starts again: keep still';
+  var steady = null, startedAgain = 0;
+  var shown = { key: 'wait', next: '', since: 0 };      // the message on the screen while lining up
 
   function setHint(text, warn) { var h = $('hint'); h.textContent = text; h.classList.toggle('is-warn', !!warn); }
   function setRing(frac) { $('ring').style.strokeDashoffset = String(100 - 100 * Math.max(0, Math.min(1, frac))); }
@@ -143,7 +155,7 @@
       btn.disabled = false; btn.textContent = 'Open camera';
       if (info.width && info.height) $('stage').style.aspectRatio = info.width + ' / ' + info.height;
       show('s-scan');
-      phase = 'position'; okSince = 0; openedAt = performance.now(); lostSince = 0;
+      phase = 'position'; okSince = 0; openedAt = performance.now(); lostSince = 0; startedAgain = 0; shown = { key: 'wait', next: '', since: 0 };
       $('b-start-anyway').hidden = true; $('count').hidden = true; $('timer').textContent = ''; $('pct').textContent = '';
       setRing(0); setHint(HINTS.wait);
       Cam.setStatusListener(onStatus);
@@ -165,7 +177,7 @@
   $('b-cancel').addEventListener('click', function () { closeCamera(); show('s-ready'); });
   $('b-start-anyway').addEventListener('click', function () { Cam.useGuide(); $('b-start-anyway').hidden = true; startCountdown(performance.now()); });
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden && (phase === 'scan' || phase === 'countdown' || phase === 'position')) { closeCamera(); show('s-ready'); }
+    if (document.hidden && (phase === 'scan' || phase === 'again' || phase === 'countdown' || phase === 'position')) { closeCamera(); show('s-ready'); }
   });
 
   function onStatus(st) {
@@ -173,7 +185,12 @@
     var now = performance.now(), secs = cfg.SCAN_SECONDS;
     $('stage').classList.toggle('is-good', st.hint === 'ok');
     if (phase === 'position') {
-      setHint(HINTS[st.hint] || HINTS.wait, st.hint !== 'ok' && st.hint !== 'wait');
+      // a new message must hold for 0.3 s before it replaces the one on the screen, so nothing flashes by
+      if (st.hint !== shown.key) {
+        if (st.hint !== shown.next) { shown.next = st.hint; shown.since = now; }
+        if (now - shown.since >= 300) shown.key = st.hint;
+      } else shown.next = st.hint;
+      setHint(HINTS[shown.key] || HINTS.wait, shown.key !== 'ok' && shown.key !== 'wait');
       if (st.hint === 'ok') { if (!okSince) okSince = now; if (now - okSince >= 1500) startCountdown(now); }
       else okSince = 0;
       // never leave a person stuck: after 15 s offer to start anyway; if the face finder has not loaded by then, use the guide
@@ -183,9 +200,20 @@
       }
     } else if (phase === 'countdown') {
       var left = 3 - Math.floor((now - phaseAt) / 1000);
-      if (st.hint !== 'ok' && st.hint !== 'still' && st.tracking === 'detector') { phase = 'position'; okSince = 0; $('count').hidden = true; Cam.release('let go: lining up again'); return; }
+      // out of place for half a second: back to lining up (one look that says so is not enough to stop the countdown)
+      if (st.hint !== 'ok' && st.hint !== 'still' && st.tracking === 'detector') { if (!badSince) badSince = now; } else badSince = 0;
+      if (badSince && now - badSince >= 500) { phase = 'position'; okSince = 0; badSince = 0; $('count').hidden = true; Cam.release('let go: lining up again'); return; }
       if (left <= 0) startScan(now);
       else { $('count').hidden = false; $('count').textContent = String(left); setHint('Hold still. Starting'); }
+    } else if (phase === 'again') {
+      // the face has shifted: the message stays up until the face is steady in its new place and the message has had
+      // time to be read (2.5 s), then the minute starts again. If something else is in the way by then (face out of
+      // the oval, too dark), that is said in its place.
+      var good = st.hint === 'ok';
+      if (now - phaseAt >= 2500 && !good && st.hint !== 'still') setHint(HINTS[st.hint] || HINTS.wait, true);
+      else setHint(AGAIN_TEXT, true);
+      if (good) { if (!okSince) okSince = now; } else okSince = 0;
+      if ((okSince && now - okSince >= 1500 && now - phaseAt >= 2500) || now - phaseAt > 20000) startScan(now);
     } else if (phase === 'scan') {
       var el = (now - phaseAt) / 1000;
       setRing(el / secs);
@@ -194,9 +222,15 @@
       if (!st.face) { if (!lostSince) lostSince = now; setHint('Face not found. Look at the camera', true); }
       else {
         lostSince = 0;
+        // During the minute nothing is asked for that needs the person to move. Up to version 2.2 the messages
+        // about the light came up here as well ("Turn to face a window or a lamp"). On two real scans of
+        // 2026-12-02 that message was on from 6 seconds into the minute on one, and came on 10 times on the
+        // other, 5 of them in the first 5 seconds; on both, the face shifted soon after (13 and 9 seconds in)
+        // and the scan gave no reading. The light is checked before the countdown.
         if (st.hint === 'still') setHint('Hold still', true);
-        else if (st.hint === 'dark' || st.hint === 'backlit') setHint(HINTS[st.hint], true);
         else setHint('Reading. Keep still and breathe normally');
+        // has the face kept its place? (track.js, steadiness)
+        if (steady && steady.look(now, st.x, st.y, st.face_width) && startedAgain < AGAIN_MOST) return startAgain(now);
       }
       // running averages of the conditions during the scan
       condSum.n++; condSum.face += st.face_brightness; condSum.bg += st.background_brightness;
@@ -209,12 +243,23 @@
   // From the countdown on, the camera's exposure and white balance are held still where the phone allows it
   // (camera.js, hold). HOLD_CAMERA in config.js: 'on' for every scan, 'test' for the test link only, 'off'.
   function startCountdown(now) {
-    phase = 'countdown'; phaseAt = now;
+    phase = 'countdown'; phaseAt = now; badSince = 0;
     if (cfg.HOLD_CAMERA === 'on' || (cfg.HOLD_CAMERA === 'test' && state.diag)) Cam.hold();
+  }
+
+  // The face shifted during the minute: what was recorded so far is let go, the person is told, and the minute
+  // starts again as soon as the face is steady in its new place (see the 'again' step in onStatus).
+  function startAgain(now) {
+    startedAgain++;
+    Cam.abortRecording();
+    phase = 'again'; phaseAt = now; okSince = 0;
+    setRing(0); $('pct').textContent = ''; $('timer').textContent = '';
+    setHint(AGAIN_TEXT, true);
   }
 
   function startScan(now) {
     phase = 'scan'; phaseAt = now; lostSince = 0;
+    steady = Track.steadiness();
     $('count').hidden = true; $('b-start-anyway').hidden = true;
     condSum = { n: 0, face: 0, bg: 0, light: {} };
     state.startEpoch = Date.now();
@@ -253,6 +298,9 @@
     if (phase !== 'scan') return;
     phase = 'analyse';
     var scan = Cam.endRecording();
+    // how often the minute was started again because the face had shifted, and the farthest the face went in
+    // the minute that was kept: from its place, and from where it started (shares of the width of the face)
+    if (scan.meta) { scan.meta.started_again = startedAgain; scan.meta.farthest = steady ? steady.farthest() : null; }
     var cond = condSum && condSum.n ? {
       face: Math.round(condSum.face / condSum.n), bg: Math.round(condSum.bg / condSum.n),
       light: Object.keys(condSum.light).sort(function (a, b) { return condSum.light[b] - condSum.light[a]; })[0]
@@ -283,7 +331,16 @@
       'Keep your head still and do not talk during the scan.']],
     too_dark_or_too_bright: ['The light on your face was too low or too strong.', ['Sit facing a window or a lamp.', 'Avoid a bright light or window behind you.']],
     interrupted: ['The camera paused or slowed down during the scan.', ['Close other apps that use the camera.', 'Keep this page open and the screen on until the scan reaches 100%.']],
-    no_clear_pulse: ['The pulse signal was not clear enough for a reading that can be trusted.', ['Brighter, even light on your face helps the most.', 'Keep very still: rest your elbows on a table.', 'Take off glasses and move hair off your forehead.']]
+    no_clear_pulse: ['The pulse signal was not clear enough for a reading that can be trusted.', onComputer
+      ? ['Brighter, even light on your face helps the most: sit facing a window or a lamp.', 'Sit back and keep still, hands off the computer.',
+         'A phone camera usually picks up the pulse better than a computer camera. If you can, open this link on your phone.']
+      : ['Brighter, even light on your face helps the most: face a window or a lamp.', 'Lean the phone against something on a table, or rest your elbows on the table.',
+         'Take off glasses and move hair off your forehead.']],
+    // no reading, and in the minute that was kept the face went farther from its place than a shift allows
+    // (the minute had been started again twice already, or the face was back within half a second)
+    moved: ['Your face moved during the scan, so the pulse could not be read.', [
+      onComputer ? 'Sit back in the chair and keep your hands off the computer.' : 'Lean the phone against something on a table, or rest your elbows on the table.',
+      'Keep your head still and do not talk until the scan reaches 100%.']]
   };
   WHY.too_few_frames = WHY.too_short = WHY.error = WHY.interrupted;
   WHY.no_skin_signal = WHY.too_dark_or_too_bright;
@@ -324,7 +381,8 @@
       $('retry').hidden = true; $('report-wrap').hidden = false;
       Report.render($('report'), state.model, state.who, signalNote());
     } else {
-      var why = WHY[res.reason] || WHY.no_clear_pulse;
+      var far = state.scan && state.scan.meta && state.scan.meta.farthest;
+      var why = res.reason === 'no_clear_pulse' && far && far.from_place > Track.STEADY.PLACE ? WHY.moved : (WHY[res.reason] || WHY.no_clear_pulse);
       $('retry').hidden = false; $('report-wrap').hidden = true;
       $('retry-why').textContent = why[0];
       $('retry-tips').innerHTML = why[1].map(function (t) { return '<li>' + t + '</li>'; }).join('');
@@ -358,7 +416,9 @@
       ['Beat timing', !res.ok ? 'not worked out (needs a heart rate first)'
         : res.hrv ? 'close enough: SDNN' + (res.hrv.rmssd_ms != null ? ', RMSSD and pNN50' : '') + ' and the stress index are measured'
         : (q.beat_timing_error_ms != null ? 'each beat timed to ' + (q.beat_timing_error_ms > 150 ? 'more than 150' : 'about ' + Math.round(q.beat_timing_error_ms)) + ' ms' : 'beats could not be timed') + '; measuring the variation needs about 20 ms, so usual values are shown as estimates'],
-      ['Camera held still', !meta.camera_hold ? 'not asked for' : meta.camera_hold.kept ? 'yes: ' + meta.camera_hold.asked : 'no' + (meta.camera_hold.note ? ' (' + meta.camera_hold.note + ')' : '')]
+      ['Camera held still', !meta.camera_hold ? 'not asked for' : meta.camera_hold.kept ? 'yes: ' + meta.camera_hold.asked : 'no' + (meta.camera_hold.note ? ' (' + meta.camera_hold.note + ')' : '')],
+      ['Face kept its place', (meta.started_again ? 'the minute was started again ' + (meta.started_again === 1 ? 'once' : meta.started_again + ' times') + ' because the face shifted; ' : '') +
+        (meta.farthest ? 'in the minute that was kept it went ' + Math.round(meta.farthest.from_place * 100) + '% of its width from its place at most, ' + Math.round(meta.farthest.from_start * 100) + '% from where it started (a shift of more than 10% starts the minute again, at most twice)' : 'not known')]
     ];
     box.hidden = false;
     box.innerHTML = '<h2>Test link</h2><dl>' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>'; }).join('') + '</dl>';

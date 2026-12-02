@@ -15,13 +15,81 @@ person's details.
 1. Details: name, mobile, email, age, sex, height, weight, waist. Optional: Twin member ID, and
    readings from a BP monitor or pulse oximeter if one is at hand. Consent tick.
 2. Get ready: position (sitting, standing, after a walk, after exercise) and three tips.
-3. Scan: face inside the oval, 60 seconds, progress shown in percent.
+3. Scan: face inside the oval, 60 seconds, progress shown in percent. If the face shifts during the
+   minute, the page says so and the minute starts again (see While the camera is on).
 4. Results: how many readings are in their typical range, then four tabs (Key vitals, Heart, Stress,
    Body) with a range bar for each reading. Download the PDF report, or scan again.
 
 The video never leaves the phone or computer. Only the readings and the colour signal of the skin
 are sent. The page works in a phone browser and a computer browser; the few sentences that name the
 device ("hold the phone", "tilt the screen") change to match.
+
+## While the camera is on
+
+While the face is lined up, one plain instruction at a time is shown under the picture: closer, back,
+centre, straight, too dark, light behind, too bright, hold still. During the minute itself only two can
+come: "Hold still", and "Face not found. Look at the camera". Nothing that needs the person to move is
+asked for then (see Real scans with version 2.2). Three rules keep the instructions from switching back
+and forth (`js/camera.js`, `js/track.js`, `js/app.js`).
+
+**Limits are a little wider once the face is in place.**
+
+| Check | On the way in | Once in place |
+|---|---|---|
+| Distance between the eyes, as a share of the short side of the picture | 0.15 to 0.30 | 0.135 to 0.32 |
+| Window around the face reaching outside the picture | up to 4% of its size | up to 8% |
+| Head tilt | up to 14 degrees | up to 18 degrees |
+| Brightness of the face (0 to 255) | 55 to 235 | 48 to 240 |
+| Light behind: background brighter than the face by | 1.7 times (face under 100) | 1.9 times (face under 92) |
+
+A new instruction must hold for 0.3 seconds before it replaces the one on the screen, and the countdown
+goes back to lining up only when the face has been out of place for half a second.
+
+**Hold still.**
+
+| | |
+|---|---|
+| Movement | Speed of the point between the eyes, in face widths a second, averaged over 0.4 seconds |
+| Message comes on | Movement over 0.25 |
+| Message goes off | Movement under 0.15 |
+| Basis | Real scans of 2026-12-02. A phone scan that gave a clear reading never passed 0.09; the two scans in which the person really moved reached 0.58 and 0.69 |
+
+Up to version 2.2 the message went by the speed between two single camera frames (over 0.2). A phone
+held in the hand shakes by a pixel or two from frame to frame without going anywhere, and that alone
+reaches 0.2: on the phone scan above the message would have switched on or off 14 times in the minute,
+and with a little more shake the line-up never held for the second and a half the countdown needs.
+
+**Starting the minute again.**
+
+| | |
+|---|---|
+| Place of the face | The average of the first second of the minute, which then follows the face slowly (in about 8 seconds) |
+| Shift | The point between the eyes more than 10% of the width of the face away from its place, or the face more than 8% bigger or smaller, for half a second |
+| What happens | What was recorded is let go, the message "Your face moved. The minute starts again: keep still" is shown, and the minute starts again once the face has been steady for 1.5 seconds |
+| How often | At most twice in one scan; after that the scan runs to its end |
+| Basis | Real scans of 2026-12-02. Three steady scans: never more than 4% of the width or 2% of the size from the place. Two scans with no reading because of movement: 26% to 28% of the width away within two seconds |
+
+Slow drift is followed and is not a shift: on made-up traces a drift of 40% of the width over the
+minute, or a sway of 4% each way, starts nothing again, and a step of 12% within a second does.
+Whether the minute was started again, and the farthest the face went in the minute that was kept, are
+saved with the scan.
+
+**Checks of these rules on the whole page** (`tests/e2e.js`; the camera files are test videos changed
+with `tests/move_video.py`):
+
+| Camera file | What the page did | Heart rate shown | True heart rate |
+|---|---|---|---|
+| Laptop video, pulse 0.10%, face shifted by 18% of its width 20 seconds in | "Your face moved" within a second of the shift; minute started again once | 95.9 | 95.8 |
+| Phone video, pulse 0.08%, face shifted by 15% of its width 20 seconds in | The same | 90.2 | 89.9 |
+| Laptop video, pulse 0.06%, steady | No "Hold still"; minute not started again | 72.6 | 72.3 |
+| The same video, shaking by 1 to 2 pixels from frame to frame | No "Hold still" (the rule of version 2.2 would have switched it 178 times in the minute); minute not started again | 72.7 | 72.3 |
+| The same video, a bright light coming into the top of the picture 15 seconds in | Nothing about the light during the minute (version 2.2 would have shown "Turn to face a window or a lamp" for 84% of it) | 72.9 | 72.3 |
+| Phone video, pulse 0.08%, steady | No "Hold still"; minute not started again | 89.7 | 89.9 |
+
+The 0.06% laptop video shifted the same way was run five times. The minute started again every time.
+Four runs gave a heart rate (72.8, 72.8, 72.8, 72.9); in the fifth only one of the three sets of skin
+found the rate, so none was shown (closest rate 73). A pulse of 0.06% is at the line for this engine with or
+without a shift (see Made-up scans with a weak pulse).
 
 ## What is measured and what is worked out
 
@@ -240,9 +308,61 @@ The saved scan, and the laptop scan before it, showed why. Version 2.2 was built
 - The breathing showed in the size of the face only (22 a minute), and the rule of version 2.1 wanted
   two signs to agree. The new rule is under Estimates by formula.
 - The camera kept adjusting its exposure and white balance through the scan, which adds colour noise
-  shared by all the skin. With `&diag` the page now asks the camera to hold both from the countdown
-  on, where the browser allows it (`HOLD_CAMERA` in `js/config.js`). Whether that helps on real
-  phones is not yet known, so it is on for the test link only.
+  shared by all the skin. With `&diag` the page of version 2.2 asked the camera to hold both from the
+  countdown on, where the browser allows it (`HOLD_CAMERA` in `js/config.js`). It has been off since
+  version 2.3 (see Real scans with version 2.2).
+
+**Real scans with version 2.2** (2026-12-02): three laptop scans at night gave no reading, and on a
+phone the messages under the picture kept alternating and no scan reached the sheet. Version
+2.3 deals with the movement, its cause and the phone; what is left is the size of the pulse itself.
+
+- The face shifted. In two of the three laptop scans the face went 26% to 28% of its width from its
+  place within two seconds, 9 and 13 seconds into the minute, and the light on the skin changed by a
+  fifth as it did. The colour noise in the heart-rate band was 3 to 4 times that of the steady scans.
+  The page now sees the shift when it happens and starts the minute again.
+- The page asked for the movement. In both of those scans a bright light was in the top of the picture
+  and the face was close to the limit for "light behind". During the minute the page showed "Your face
+  is in shade. Turn to face a window or a lamp": from second 6 on one scan, and 10 times on and off on
+  the other, 5 of them in the first 5 seconds. The shifts followed. In the third scan the message
+  never came, and the face stayed in place. Since version 2.3 nothing that needs the person to move
+  is asked for during the minute: the light is checked before the countdown only.
+- On the phone, two things in version 2.2 could make the messages alternate, and both are changed.
+  The test link asked the camera to hold its exposure and white balance from the countdown on (new in
+  2.2). A phone camera that changes its picture when told to hold
+  puts the face out of place for the page, which goes back to lining up and lets the camera go; the
+  next countdown asks for the hold again, and so on without end. The hold is now off
+  (`HOLD_CAMERA: 'off'`), and a hold that sends the page back to lining up is not asked for a second
+  time. The other is the "Hold still" message, which went by single camera frames (see While the camera
+  is on). An Android phone held in the hand had given a clear reading on the test link of version
+  2.1 earlier that day, before the hold was added.
+- A faint pulse. The third laptop scan was steady and still gave no reading: clearness 0.82 where 1.3
+  is needed, closest rate 91. This person's pulse is about 0.05% of the skin level on that camera,
+  which is at the edge of what one minute can show (see Made-up scans with a weak pulse, below).
+
+**Would a longer scan read a faint pulse?** Tried, and not taken up. With a longer scan the limit on
+clearness can be lower, because scans with no pulse spread less. A lower limit also lets through more
+heart rates that are off.
+
+| Scan length | Limit on clearness | No pulse: readings in 1,500 | Pulse 0.05%: readings in 200 | Of those, more than 3 bpm off | Pulse 0.06%: readings in 200 | Of those, more than 3 bpm off |
+|---|---|---|---|---|---|---|
+| 60 s | 1.3 | 0 | 19 | 0 | 42 | 0 |
+| 90 s | 1.3 | 0 | 7 | 0 | 48 | 0 |
+| 90 s | 1.1 | 0 | 16 | 0 | 58 | 0 |
+| 120 s | 1.3 | 0 | 4 | 0 | 45 | 0 |
+| 120 s | 1.0 | 0 | 16 | 0 | 70 | 1 |
+| 120 s | 0.8 | 0 | 31 | 1 | 81 | 2 |
+
+A two-minute scan with the limit at 1.0 reads a pulse of 0.06% 35 times in 100. Two separate
+one-minute scans read it about 38 times in 100 (worked out from the 21 in 100 of one scan) with none
+off, and a pulse of 0.05% about 18 times in 100 against 8. So the scan stays one minute, and a second
+scan is the better use of a second minute.
+
+**Also tried on these scans, and not taken up:** taking out of the colour signal the part that moves
+with the brightness of the same skin, with skin-free parts of the picture, with the place and size of
+the face, or with left-to-right and top-to-bottom patterns across the face. On the scans where the
+true heart rate was known none of these made the pulse clearer, and several made it less clear. The
+best fixed mix of red, green and blue found with the true rate in hand was 1.3 to 1.4 times clearer
+than the mixes in use, which is too little to change what is shown.
 
 **Realistic test videos.** A face picture moved, lit and filmed with the noise measured on the real
 scans (`tests/make_test_video.py`), with a pulse of known rate and size, as a laptop, a steady phone
@@ -271,22 +391,26 @@ got a reading under the rule of version 2.1: a heart rate of 190, the top of the
 a rhythm that lay just outside the range. Since version 2.2 a rate at the edge of the range is not
 shown, and none of the 3,500 gets a reading. None of three test videos with no pulse did (laptop,
 steady phone, shaky phone). With movement three times as strong as on the test videos, 5 of 1,000
-scans with no pulse did get a reading. Steady, rhythmic movement is the weak spot that is left; the
-plan is to take the measured movement of the face out of the colour signal.
+scans with no pulse did get a reading. Steady, rhythmic movement is the weak spot that is left. Taking
+the measured movement of the face out of the colour signal was tried on real scans and did not help
+(see Real scans with version 2.2).
 
-**Made-up scans with a weak pulse** (`tests/signal_bench.js`, 100 scans at each size):
+**Made-up scans with a weak pulse** (`tests/signal_bench.js`, camera noise and movement of the size
+measured on real devices; 200 scans at each size up to 0.06%, 100 above):
 
 | Pulse size in green, % of skin level | Reading shown | Largest error |
 |---|---|---|
-| 0.04 | 1 of 100 | 0.2 bpm |
-| 0.06 | 20 of 100 | 2.5 bpm |
+| 0.04 | 3 of 200 | 0.3 bpm |
+| 0.05 | 19 of 200 | 1.3 bpm |
+| 0.06 | 42 of 200 | 2.5 bpm |
 | 0.08 | 66 of 100 | 1.0 bpm |
 | 0.10 | 90 of 100 | 1.4 bpm |
 
-The real scans pointed to a pulse of about 0.06% for that person in that light. More light on the
-face lowers the camera noise, which has the same effect as a larger pulse.
+The real scans point to a pulse of 0.05% to 0.06% for that person on a laptop camera. A person with a
+pulse that faint may need several scans. What helps is what makes the pulse larger against the noise:
+a phone camera in place of an older laptop camera, bright even light on the face, and a still face.
 
-In 65 of the 80 scans with a 0.06% pulse that got no reading, the closest rate the engine found was
+In 135 of the 158 scans with a 0.06% pulse that got no reading, the closest rate the engine found was
 within 3 bpm of the true one: it was right but could not be sure. Making it surer at this pulse size is
 the next step, and needs full scans of real faces (`&diag`, see below).
 
@@ -353,7 +477,7 @@ with that Scan ID (and without `"what":"cells"`), order them by `part`, and join
 | `index.html`, `css/style.css` | The page |
 | `js/config.js` | Settings: scan length, where scans are sent |
 | `js/camera.js` | Camera, face finding, reading the face window for every frame |
-| `js/track.js` | Keeping 36 skin cells on the same skin, to a small part of a pixel |
+| `js/track.js` | Keeping 36 skin cells on the same skin, to a small part of a pixel; the two movement rules (hold still, starting the minute again) |
 | `js/engine.js` | Which cells count, heart rate, beat timing, variation readings, quality grade, breathing rate, oxygen estimate |
 | `js/calc.js` | Body and heart calculations, the formula estimates of blood pressure and cardiac output, and the usual heartbeat variation for age, sex and heart rate |
 | `js/report.js` | Results screen and PDF report |
@@ -374,19 +498,23 @@ with that Scan ID (and without `"what":"cells"`), order them by `part`, and join
 - Range bars: `BANDS` in `js/report.js`.
 - Estimates on or off: `SHOW_ESTIMATES` in `js/config.js`.
 - Holding the camera's exposure and white balance during the scan: `HOLD_CAMERA` in `js/config.js`
-  (`'test'` = only with `&diag`, `'on'` = for everyone, `'off'`).
+  (`'off'` = never, `'test'` = only with `&diag`, `'on'` = for everyone). It is off. Before it is
+  switched on it has to be tried on real phones with the exposure time and colour temperature of the
+  moment given along with the hold.
 
 ## Checks
 
 ```
 node tests/test_backend.js      sheet script: tabs, typed rows, no formulas from typed text, no double rows
 node tests/test_calc.js         body and heart calculations and the formula estimates against a sample report; usual heartbeat variation against the published table
+node tests/test_moving.js       the "Hold still" message and starting the minute again, on made-up traces of a shaking hand, drift, sway and a shift
 node tests/signal_bench.js js/engine.js --n 300 --A 0,0.06,0.1      engine on made-up cell signals: none shown without a pulse, how many with a weak one
 node tests/signal_bench.js js/engine.js --n 300 --A 0.5,0.8 --broad      the same with a strong pulse: when SDNN and RMSSD are measured, and how close
 node tests/breath_bench.js js/engine.js      breathing rate on made-up signs: how often a rate is given without breathing, how often and how close with it
 python3 tests/make_test_video.py <folder> <name> --picture face.png --kind mac --hr 72 --pulse 0.06      a realistic test video with a known pulse
 node tests/run_video.js <folder> <name>                  capture and engine on such a video
 node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder>     whole page in a browser with the video as the camera (NO_DEVICE=1 in front: no device readings typed in, so the estimates show)
+python3 tests/move_video.py <steady .y4m> <out .y4m> shift|shake|shade      the same video with the face shifting 20 seconds in, shaking like a phone in the hand, or with a bright light coming into the picture, for e2e
 node tests/run_engine.js <traces folder> <scans.csv>     engine against the earlier synthetic scans (three-box format)
 node tests/shot_results.js <pictures folder>             pictures of the screens and two PDFs: with device readings, and with estimates
 node tests/width_check.js <pictures folder>              every screen at nine widths, 320 to 1280: nothing may stick out sideways

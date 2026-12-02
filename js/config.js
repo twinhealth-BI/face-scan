@@ -11,7 +11,7 @@
  *                    so a scan travels as several deliveries: the record first, then the signal in pieces.
  */
 window.TWIN_CONFIG = {
-  PAGE_VERSION: 'twin-face-scan-2.2',
+  PAGE_VERSION: 'twin-face-scan-2.3',
   SCAN_SECONDS: 60,
   // Estimates: blood pressure, mean arterial pressure, oxygen level, cardiac output and stroke volume by formula,
   // the breathing rate, and the usual values of SDNN, RMSSD, pNN50 and the stress index when the scan could not
@@ -19,8 +19,12 @@ window.TWIN_CONFIG = {
   // false = left out, and those readings say what is needed to get them. They are not measurements either way.
   SHOW_ESTIMATES: true,
   // Hold the camera's exposure and white balance still during the scan, where the phone allows it (camera.js, hold).
-  // 'test' = only on the test link (...&diag), until it has been checked on real phones; 'on' = every scan; 'off' = never.
-  HOLD_CAMERA: 'test',
+  // 'on' = every scan; 'test' = only on the test link (...&diag); 'off' = never.
+  // Off since version 2.3. On the test link of version 2.2 an Android phone went back and forth between the
+  // countdown and lining up on the first evening it was tried, which is what a camera does that changes its
+  // picture when told to hold. Before this is switched on again it has to be tried on real phones with the
+  // exposure time and the colour temperature of the moment given along with the hold.
+  HOLD_CAMERA: 'off',
 
   FORM_ACTION: 'https://docs.google.com/forms/d/e/1FAIpQLSfCImh_FMLhWmSl3ZcliU76JvAjFCnthQINvVoziipgSVl98A/formResponse',
   ENTRY: { record: 'entry.1263414640', details: 'entry.1546343863', signal: 'entry.713392988' },

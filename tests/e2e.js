@@ -42,6 +42,12 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
   await page.click('#b-open');
   const t0 = Date.now();
   await page.waitForSelector('#s-scan.is-on', { timeout: 20000 });
+  // every change of the message under the camera picture, with its time: for the checks that "Hold still" does
+  // not switch on and off, and that the minute starts again when the face shifts
+  await page.evaluate(() => {
+    window.__hints = []; const h = document.getElementById('hint'), t0 = performance.now(); let last = null;
+    new MutationObserver(() => { if (h.textContent !== last) { last = h.textContent; window.__hints.push([Math.round((performance.now() - t0) / 100) / 10, last]); } }).observe(h, { childList: true, characterData: true, subtree: true });
+  });
   let started = false;
   for (let i = 0; i < 60 && !started; i++) {
     await page.waitForTimeout(500);
@@ -52,7 +58,7 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
   if (!started) { await page.screenshot({ path: `${shots}/${label}_stuck.png` }); console.log('scan never started', JSON.stringify(logs)); await browser.close(); process.exit(2); }
   await page.waitForTimeout(15000);
   await page.screenshot({ path: `${shots}/${label}_2_scanning.png` });
-  await page.waitForSelector('#s-result.is-on', { timeout: 120000 });
+  await page.waitForSelector('#s-result.is-on', { timeout: 280000 });      // up to three minutes when the minute is started again twice
   // wait until the page has finished sending (with &diag in the address that is about 20 more deliveries)
   await page.waitForFunction(() => !!window.TwinScanState.saveStatus, null, { timeout: 120000 }).catch(() => {});
   await page.waitForTimeout(500);
@@ -63,6 +69,20 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
       oxygen: r.spo2_estimate, estimates: s.model.flat.est,
       shown: Array.from(document.querySelectorAll('#report .card')).map(c => c.querySelector('h3').textContent + ': ' + (c.querySelector('.none') ? 'not available' : Array.from(c.querySelectorAll('.num')).map(n => n.textContent).join('/') + (c.querySelector('.is-est') ? ' (estimate)' : ''))),
       sizes: window.TwinStore.deliveries(s.lastItem).map(d => window.TwinStore.encode(d).length), signalChars: s.lastItem.signal.length,
+      // what the "Hold still" rule of version 2.2 would have done on this scan: the speed between two single frames, over 0.2 face widths a second
+      oldRule: (() => { const t = s.scan.t, p = s.scan.pos; let over = 0, n = 0, on = false, sw = 0, nextLook = 0;
+        for (let i = 1; i < t.length; i++) { const dt = (t[i] - t[i - 1]) / 1000; if (!(dt > 0)) continue; const v = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]) / p[i][2] / dt; n++; if (v > 0.2) over++;
+          if (t[i] >= nextLook) { nextLook = t[i] + 100; if ((v > 0.2) !== on) { on = !on; sw++; } } }
+        return { framesOver: n ? Math.round(1000 * over / n) / 10 : 0, switches: sw }; })(),
+      // what the light message of version 2.2 would have done during this minute ("Your face is in shade. Turn to face a
+      // window or a lamp"): background more than 1.7 times as bright as the cheeks, and the cheeks under 100
+      oldLight: (() => { const sc = s.scan, c = sc.cells; if (!c) return null; const nc = c.count; let on = false, times = 0, onLooks = 0, looks = 0, next = 0;
+        for (let i = 0; i < sc.t.length; i++) { if (sc.t[i] < next) continue; next = sc.t[i] + 100; let r = 0, g = 0, b = 0, n = 0;
+          for (let k = 12; k < 24; k++) if (c.ok[i * nc + k]) { r += c.data[(i * nc + k) * 3]; g += c.data[(i * nc + k) * 3 + 1]; b += c.data[(i * nc + k) * 3 + 2]; n++; }
+          if (!n) continue; const face = (0.299 * r + 0.587 * g + 0.114 * b) / n, bg = 0.299 * sc.bg[i][0] + 0.587 * sc.bg[i][1] + 0.114 * sc.bg[i][2];
+          const now = bg > 1.7 * face && face < 100; looks++; if (now) onLooks++; if (now && !on) times++; on = now; }
+        return { times, share: looks ? Math.round(100 * onLooks / looks) : 0 }; })(),
+      hints: window.__hints || [], why: document.getElementById('retry').hidden ? '' : document.getElementById('retry-why').textContent + ' | ' + Array.from(document.querySelectorAll('#retry-tips li')).map(l => l.textContent).join(' / '),
       testBox: document.getElementById('diag').hidden ? '' : document.getElementById('diag').innerText.replace(/\n+/g, ' | ') };
   });
   await page.screenshot({ path: `${shots}/${label}_3_result.png`, fullPage: true });
@@ -79,6 +99,12 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
   console.log('  sending: page says "' + out.saved + '" (' + out.status + '); deliveries caught', sent.length, 'sizes', sent.map(b => b.length).join(', '), '| planned sizes', out.sizes.join(', '), '| signal characters', out.signalChars);
   if (sent.length) { const first = new URLSearchParams(sent[0]); const rec = JSON.parse(first.get('entry.1263414640')); console.log('  first delivery: kind', rec.kind, 'scan', rec.values.scan_id, 'heart rate', rec.values.heart_rate, 'details chars', (first.get('entry.1546343863') || '').length);
     const det = JSON.parse(first.get('entry.1546343863') || '{}'); console.log('  details hold:', Object.keys(det).map(k => k + ' ' + JSON.stringify(det[k]).length).join(', ')); }
+  const holds = out.hints.filter(h => h[1] === 'Hold still').length, again = out.hints.filter(h => /starts again/.test(h[1]));
+  console.log('  messages under the picture:', out.hints.length, 'changes | "Hold still" came on', holds, 'times | minute started again', out.meta.started_again, 'times' + (again.length ? ' (at ' + again.map(h => h[0] + ' s').join(', ') + ' after the camera opened)' : '') + ' | farthest', JSON.stringify(out.meta.farthest));
+  console.log('  messages:', out.hints.map(h => h[0] + ' ' + h[1]).join(' > '));
+  console.log('  the rule of version 2.2 on the same scan: single frames over 0.2 in', out.oldRule.framesOver + '% of frames; its message would have switched', out.oldRule.switches, 'times');
+  if (out.oldLight) console.log('  the light message of version 2.2 on the same scan: would have come on', out.oldLight.times, 'times, and been on for', out.oldLight.share + '% of the minute | light messages shown now:', out.hints.filter(h => /shade|Too dark|Too bright/.test(h[1]) && h[0] > 7).length);
+  if (out.why) console.log('  no reading, the page says:', out.why);
   if (out.testBox) console.log('  test box:', out.testBox);
   if (logs.length) console.log('  page messages:', JSON.stringify(logs.slice(0, 8)));
   await browser.close();

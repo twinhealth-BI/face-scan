@@ -33,6 +33,7 @@ window.TwinCamera = (function () {
   var geo = null, lastSeen = -1e9, lastDetectAt = -1e9, detectCost = 15, detectFails = 0, lastScore = 0, tilt = 0;
   var lastFrameAt = 0, frameCount = 0, fpsLive = 0;
   var onStatus = null, lastStatusAt = 0;
+  var movingNow = false, lastHint = '';            // for the messages while lining up and scanning (see status)
   var bgNow = [0, 0, 0];
   var bgEvery = 1, bgCost = 0;   // the background is read every frame; every 2nd or 6th when a frame with it takes too long
   var forceGuide = false;      // set when the person chooses to scan with the on-screen guide alone
@@ -91,6 +92,7 @@ window.TwinCamera = (function () {
     video.setAttribute('playsinline', ''); video.muted = true;
     await video.play();
     running = true; geo = null; lastSeen = -1e9; lastDetectAt = -1e9; frameCount = 0; fpsLive = 0; lastFrameAt = 0;
+    movingNow = false; lastHint = ''; held = null; holdGivenUp = false;
     tr = Track.create();
     schedule();
     return info();
@@ -132,28 +134,43 @@ window.TwinCamera = (function () {
   // Some cameras jump when told to hold. So the brightness of the face is noted before, and looked at again
   // when the recording starts three seconds later; if it has changed by more than a fifth, the camera is
   // let go again (checkHold). What was asked and what happened is saved with the scan (camera_hold).
-  var held = null;
+  // If the page has to go back to lining up after a hold (the picture changed so much that the face was no
+  // longer in place), the hold is not asked for again while this camera is open. Otherwise countdown and
+  // lining up can follow each other without end: hold, picture changes, lining up, let go, countdown, hold ...
+  var held = null, holdGivenUp = false;
   function hold() {
-    if (held && held.kept) return;
-    var mine = held = { asked: [], kept: false, note: '', before: 0 };
+    if (holdGivenUp || (held && (held.kept || held.asking))) return;
+    var mine = held = { asked: [], kept: false, asking: false, letGo: false, note: '', before: 0 };
     try {
       var caps = track && track.getCapabilities ? track.getCapabilities() : {}, adv = {};
       if (caps.exposureMode && caps.exposureMode.indexOf && caps.exposureMode.indexOf('manual') >= 0) { adv.exposureMode = 'manual'; mine.asked.push('exposure'); }
       if (caps.whiteBalanceMode && caps.whiteBalanceMode.indexOf && caps.whiteBalanceMode.indexOf('manual') >= 0) { adv.whiteBalanceMode = 'manual'; mine.asked.push('white balance'); }
       if (!mine.asked.length) { mine.note = 'the camera does not offer it'; return; }
       mine.before = tr && tr.hasFace() ? (tr.live().brightness || 0) : 0;
-      track.applyConstraints({ advanced: [adv] }).then(function () { mine.kept = true; }, function () { mine.note = 'the camera refused'; });
-    } catch (e) { mine.note = 'not possible on this browser'; }
+      mine.asking = true;
+      track.applyConstraints({ advanced: [adv] }).then(function () {
+        mine.asking = false;
+        if (mine.letGo) free(mine);           // let go while the camera was still switching over: switch it back
+        else mine.kept = true;
+      }, function () { mine.asking = false; mine.note = 'the camera refused'; });
+    } catch (e) { mine.asking = false; mine.note = 'not possible on this browser'; }
   }
-  function release(why) {
-    if (!held || !held.kept) return;
-    held.kept = false; held.note = why || 'let go';
+  // back to the camera adjusting by itself
+  function free(h) {
     try {
       var adv = {};
-      if (held.asked.indexOf('exposure') >= 0) adv.exposureMode = 'continuous';
-      if (held.asked.indexOf('white balance') >= 0) adv.whiteBalanceMode = 'continuous';
+      if (h.asked.indexOf('exposure') >= 0) adv.exposureMode = 'continuous';
+      if (h.asked.indexOf('white balance') >= 0) adv.whiteBalanceMode = 'continuous';
       track.applyConstraints({ advanced: [adv] }).catch(function () { /* the camera is closed soon anyway */ });
     } catch (e) { /* ignore */ }
+  }
+  function release(why) {
+    if (!held) return;
+    if (/lining up again/.test(why || '') && held.asked.length) holdGivenUp = true;
+    if (held.asking) { held.letGo = true; held.note = why || 'let go'; return; }
+    if (!held.kept) return;
+    held.kept = false; held.note = why || 'let go';
+    free(held);
   }
   function checkHold() {
     if (!held || !held.kept) return;
@@ -328,10 +345,17 @@ window.TwinCamera = (function () {
     var st = {
       tracking: tracking, face: !!faceFound, fps: Math.round(fpsLive),
       size: has && lv.d ? lv.d / side : 0, offX: has ? lv.x / W - 0.5 : 0, posY: has ? lv.y / H : 0.45,
-      tilt: tilt, speed: lv.speed || 0,
+      // where the face is, for the page's check that it stays put during the scan: the point between the eyes
+      // (camera pixels) and the width of the face (2.3 times the distance between the eyes, as in the scan record)
+      x: has ? lv.x : 0, y: has ? lv.y : 0, face_width: has && lv.d ? lv.d * 2.3 : 0,
+      tilt: tilt, speed: lv.speed || 0, moving: lv.moving || 0,
       face_brightness: Math.round(faceL), background_brightness: Math.round(bgL),
       width: W, height: H
     };
+    movingNow = Track.isMoving(st.moving, movingNow);
+    // Once the face is in place every limit below is a little wider than it was on the way in, so a face
+    // sitting right on a limit does not make the message switch back and forth (and the countdown start over).
+    var inPlace = lastHint === 'ok' || lastHint === 'still';
     // the window around the face must fit inside the camera picture: that decides "closer", "back" and "centre"
     var out = 0, tooBig = false;
     if (w) {
@@ -341,15 +365,16 @@ window.TwinCamera = (function () {
     // one plain instruction at a time, most important first
     if (tracking === 'loading') st.hint = 'wait';
     else if (!st.face) st.hint = 'no_face';
-    else if (tracking === 'detector' && st.size < 0.15) st.hint = 'closer';
-    else if (tracking === 'detector' && (tooBig || st.size > 0.30)) st.hint = 'farther';
-    else if (tracking === 'detector' && out > 0.04) st.hint = 'centre';
-    else if (tracking === 'detector' && st.tilt > 14) st.hint = 'straight';
-    else if (faceL < 55) st.hint = 'dark';
-    else if (bgL > 1.7 * faceL && faceL < 100) st.hint = 'backlit';
-    else if (faceL > 235) st.hint = 'bright';
-    else if (st.speed > 0.2) st.hint = 'still';
+    else if (tracking === 'detector' && st.size < (inPlace ? 0.135 : 0.15)) st.hint = 'closer';
+    else if (tracking === 'detector' && (tooBig || st.size > (inPlace ? 0.32 : 0.30))) st.hint = 'farther';
+    else if (tracking === 'detector' && out > (inPlace ? 0.08 : 0.04)) st.hint = 'centre';
+    else if (tracking === 'detector' && st.tilt > (inPlace ? 18 : 14)) st.hint = 'straight';
+    else if (faceL < (inPlace ? 48 : 55)) st.hint = 'dark';
+    else if (bgL > (inPlace ? 1.9 : 1.7) * faceL && faceL < (inPlace ? 92 : 100)) st.hint = 'backlit';
+    else if (faceL > (inPlace ? 240 : 235)) st.hint = 'bright';
+    else if (movingNow) st.hint = 'still';
     else st.hint = 'ok';
+    lastHint = st.hint;
     st.light = faceL < 70 ? 'Dim' : (bgL > 1.7 * faceL && faceL < 100) ? 'Backlit' : faceL > 225 ? 'Very bright' : 'Good';
     return st;
   }
@@ -364,6 +389,9 @@ window.TwinCamera = (function () {
     tr.begin(seconds || 60);
     recording = true;
   }
+
+  // Stop a recording without keeping it (the page starts the minute again when the face has moved).
+  function abortRecording() { recording = false; tr.end(); }
 
   function median(a) { var b = Array.prototype.slice.call(a).sort(function (x, y) { return x - y; }); var h = b.length >> 1; return b.length % 2 ? b[h] : (b[h - 1] + b[h]) / 2; }
 
@@ -442,7 +470,7 @@ window.TwinCamera = (function () {
 
   return {
     preload: preload, start: start, stop: stop, info: info,
-    beginRecording: beginRecording, endRecording: endRecording, hold: hold, release: release,
+    beginRecording: beginRecording, endRecording: endRecording, abortRecording: abortRecording, hold: hold, release: release,
     setStatusListener: function (fn) { onStatus = fn; },
     trackingMode: function () { return tracking; },
     useGuide: function () { forceGuide = true; detector = null; tracking = 'guide'; },

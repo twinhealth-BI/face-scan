@@ -107,22 +107,22 @@ function makeScan(o) {
 module.exports = { makeScan };
 
 if (require.main === module) {
-  // node tests/signal_bench.js <engine.js> [--n 100] [--A 0,0.04,0.06,0.1] [--opts '{"window_s":20}'] [--noise 1] [--drift 0] [--motion 1] [--broad]
+  // node tests/signal_bench.js <engine.js> [--n 100] [--A 0,0.04,0.06,0.1] [--opts '{"window_s":20}'] [--noise 1] [--drift 0] [--motion 1] [--broad] [--seconds 60]
   const path = require('path'), args = process.argv.slice(2);
   const opt = (nm, d) => { const i = args.indexOf(nm); return i < 0 ? d : args[i + 1]; };
   const E = require(path.resolve(args[0])), N = +opt('--n', '100'), As = opt('--A', '0,0.04,0.06,0.1').split(',').map(Number);
-  const eopts = JSON.parse(opt('--opts', '{}')), noise = +opt('--noise', '1'), drift = +opt('--drift', '0'), motion = +opt('--motion', '1'), seed0 = +opt('--seed', '1000'), broad = args.includes('--broad');
-  console.log('engine ' + E.version + ' options ' + JSON.stringify(eopts) + ' | noise x' + noise + ' | movement x' + motion + (drift ? ' | heart rate falling ' + drift + ' bpm over the minute' : ''));
-  const dump = opt('--dump', ''), rowsOut = ['A,seed,true_hr,ok,grade,hr,strength,margin,votes,areas,v1,v2,v3,err'];
+  const eopts = JSON.parse(opt('--opts', '{}')), noise = +opt('--noise', '1'), drift = +opt('--drift', '0'), motion = +opt('--motion', '1'), seed0 = +opt('--seed', '1000'), broad = args.includes('--broad'), seconds = +opt('--seconds', '60');
+  console.log('engine ' + E.version + ' options ' + JSON.stringify(eopts) + ' | noise x' + noise + ' | movement x' + motion + (seconds !== 60 ? ' | scans of ' + seconds + ' seconds' : '') + (drift ? ' | heart rate falling ' + drift + ' bpm over the minute' : ''));
+  const dump = opt('--dump', ''), rowsOut = ['A,seed,true_hr,ok,grade,hr,strength,margin,votes,areas,v1,v2,v3,err,edge,gap,timing'];
   for (const A of As) {
     let shown = 0, high = 0, errs = [], wrong3 = 0, wrong5 = 0, strengths = [], margins = [], t0 = Date.now(), unc = [];
     let brShown = 0, brErr = [], brNone = 0, brCould = 0, sdShown = 0, sdErr = [], rmShown = 0, rmErr = [], terr = [];
     for (let k = 0; k < N; k++) {
       const R = rng(seed0 + k), hr0 = 48 + 70 * R.u();
-      const { scan, truth } = makeScan({ A, hr: hr0, seed: seed0 * 7 + k, noise, drift, motion, broad });
+      const { scan, truth } = makeScan({ A, hr: hr0, seed: seed0 * 7 + k, noise, drift, motion, broad, seconds });
       const r = E.analyze(scan, eopts), q = r.quality || {};
       if (q.strength_db != null) { strengths.push(q.strength_db); margins.push(q.margin); }
-      { const h = r.heart_rate != null ? r.heart_rate : r.hr_unconfirmed; rowsOut.push([A, seed0 + k, truth.hr.toFixed(2), r.ok ? 1 : 0, r.grade, h != null ? h : '', q.strength_db, q.margin, q.readings_agree, q.areas_agree, q.vote_pos, q.vote_chrom, q.vote_green, h != null ? Math.abs(h - truth.hr).toFixed(2) : ''].join(',')); }
+      { const h = r.heart_rate != null ? r.heart_rate : r.hr_unconfirmed; rowsOut.push([A, seed0 + k, truth.hr.toFixed(2), r.ok ? 1 : 0, r.grade, h != null ? h : '', q.strength_db, q.margin, q.readings_agree, q.areas_agree, q.vote_pos, q.vote_chrom, q.vote_green, h != null ? Math.abs(h - truth.hr).toFixed(2) : '', q.at_edge ? 1 : 0, q.beat_gap_bpm, q.beat_timing_error_ms].join(',')); }
       if (r.ok) { shown++; if (r.grade === 'High') high++; const e = Math.abs(r.heart_rate - truth.hr); errs.push(e); if (e > 3) wrong3++; if (e > 5) wrong5++; }
       if (r.ok && r.breathing && r.breathing.ok) { brShown++; brErr.push(Math.abs(r.breathing.rate - truth.breath)); if (!truth.breath_seen) brNone++; }
       if (r.ok && truth.breath_seen) brCould++;
