@@ -11,7 +11,7 @@
  *                    so a scan travels as several deliveries: the record first, then the signal in pieces.
  */
 window.TWIN_CONFIG = {
-  PAGE_VERSION: 'twin-face-scan-2.4',
+  PAGE_VERSION: 'twin-face-scan-2.5',
   SCAN_SECONDS: 60,
   // Estimates: blood pressure, mean arterial pressure, oxygen level, cardiac output and stroke volume by formula,
   // the breathing rate, and the usual values of SDNN, RMSSD, pNN50 and the stress index when the scan could not

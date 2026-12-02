@@ -67,7 +67,7 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
     return { ok: r.ok, grade: r.grade, reason: r.reason, hr: r.heart_rate, unconfirmed: r.hr_unconfirmed, quality: r.quality, timing: r.timing, hrv: r.hrv, check: r.hrv_check, breathing: r.breathing,
       meta: s.scan.meta, values: s.lastValues, saved: document.getElementById('saved').textContent, status: s.saveStatus, summary: s.model.summary,
       oxygen: r.spo2_estimate, estimates: s.model.flat.est,
-      shown: Array.from(document.querySelectorAll('#report .card')).map(c => c.querySelector('h3').textContent + ': ' + (c.querySelector('.none') ? 'not available' : Array.from(c.querySelectorAll('.num')).map(n => n.textContent).join('/') + (c.querySelector('.is-est') ? ' (estimate)' : ''))),
+      shown: Array.from(document.querySelectorAll('#report .card')).map(c => c.querySelector('h3').textContent + ': ' + (c.querySelector('.none') ? 'not available' : Array.from(c.querySelectorAll('.num')).map(n => n.textContent).join('/') + (c.querySelector('.is-est') ? ' (calculated)' : '') + (c.querySelector('.reading .band') ? ' [' + c.querySelector('.reading .band').textContent + ']' : ''))),
       sizes: window.TwinStore.deliveries(s.lastItem).map(d => window.TwinStore.encode(d).length), signalChars: s.lastItem.signal.length,
       // what the "Hold still" rule of version 2.2 would have done on this scan: the speed between two single frames, over 0.2 face widths a second
       oldRule: (() => { const t = s.scan.t, p = s.scan.pos; let over = 0, n = 0, on = false, sw = 0, nextLook = 0;

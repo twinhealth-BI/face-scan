@@ -414,7 +414,7 @@
         : res.breathing.not_given === 'rhythm at half the rate' ? 'not counted: a rhythm at half the rate was nearly as clear (slow breathing, or drift)'
         : res.breathing.unconfirmed != null ? 'not counted: the clearest sign (' + res.breathing.unconfirmed_from + ', ' + Math.round(res.breathing.unconfirmed) + ' a minute) does not stand clear enough of the drift'
         : 'not counted: no steady rhythm seen') +
-        (res.ok && res.breathing && !res.breathing.ok && usualBreathing != null ? '. Shown in its place, as an estimate: the usual value for the age, sex and heart rate, ' + usualBreathing + ' a minute' : '')],
+        (res.ok && res.breathing && !res.breathing.ok && usualBreathing != null ? '. Shown in its place: the usual value for the age, sex and heart rate, ' + usualBreathing + ' a minute, with no verdict' : '')],
       ['Beat timing', !res.ok ? 'not worked out (needs a heart rate first)'
         : res.hrv ? 'close enough: SDNN' + (res.hrv.rmssd_ms != null ? ', RMSSD and pNN50' : '') + ' and the stress index are measured'
         : (q.beat_timing_error_ms != null ? 'each beat timed to ' + (q.beat_timing_error_ms > 150 ? 'more than 150' : 'about ' + Math.round(q.beat_timing_error_ms)) + ' ms' : 'beats could not be timed') + '; measuring the variation needs about 20 ms, so usual values are shown as estimates'],

@@ -96,29 +96,43 @@ without a shift (see Made-up scans with a weak pulse).
 | Reading | Where it comes from |
 |---|---|
 | Heart rate | Measured by the scan (colour of the skin of the forehead, cheeks and chin) |
-| Breathing rate | Read by the scan from the small movement of the face with each breath, and counted. Marked "Estimate" until it has been checked against counted breaths. When the scan cannot count the breaths: the usual value for the person's age, sex and heart rate, also marked "Estimate" (see Estimates by formula) |
-| SDNN, stress index | Measured by the scan when single heartbeats can be timed closely enough. Otherwise the usual value for the person's age, sex and heart rate, marked "Estimate" (see Estimates by formula) |
+| Breathing rate | Read by the scan from the small movement of the face with each breath, and counted; shown as a reading with its typical range. When the scan cannot count the breaths: the usual value for the person's age, sex and heart rate, shown with a line saying so (see Estimates by formula) |
+| SDNN, stress index | Measured by the scan when single heartbeats can be timed closely enough. Otherwise the usual value for the person's age, sex and heart rate, shown with a line saying so (see Estimates by formula) |
 | RMSSD, pNN50 | The same; measured only on a very clean signal |
 | Max, target and reserve heart rate, heart utilisation, VO2 max | Worked out from heart rate and age |
 | BMI, waist-to-height, ABSI, body fat, lean mass, body water, blood volume, ideal weight, resting energy | Worked out from the details typed in |
-| Blood pressure, oxygen level, mean arterial pressure | From a device when typed in. Otherwise worked out by formula and marked "Estimate". The scan does not measure them (see Estimates by formula) |
+| Blood pressure, oxygen level, mean arterial pressure | From a device when typed in. Otherwise worked out by formula and shown with a line saying so. The scan does not measure them (see Estimates by formula) |
 | Cardiac output, stroke volume | Worked out by formula from heart rate, age, height and weight (see Estimates by formula) |
 
 Three kinds of reading are kept apart on the screen and in the PDF: measured (with a typical range and
-a verdict), worked out from the details typed in (small tiles), and estimates (the word "Estimate", no
-verdict, not counted in "readings in the typical range"). A reading with nothing behind it is shown as
-"Not available" with what is needed to get it.
+a verdict), worked out from the details typed in (small tiles), and calculated (see Estimates by
+formula: the number, one line under it saying where it comes from, no typical range, no verdict, not
+counted in "readings in the typical range"). A reading with nothing behind it is shown as "Not
+available" with what is needed to get it.
 Every formula is written out in words in `js/calc.js`, and the ranges behind the bars in `js/report.js`.
 
 ## Estimates by formula
 
 Blood pressure, mean arterial pressure, cardiac output, stroke volume and oxygen level are not
-measured by the scan. They are worked out by formula so the report is complete, and they are marked
-as estimates. A reading typed in from a BP monitor or pulse oximeter always takes their place.
-SDNN, RMSSD, pNN50 and the stress index are measured when the scan allows it, and the breathing rate
-is counted when the scan shows it; when it does not, the usual value for the person is shown, also
-marked as an estimate.
-`SHOW_ESTIMATES: false` in `js/config.js` hides all of them, and the breathing rate estimate.
+measured by the scan. They are worked out by formula so the report is complete. A reading typed in
+from a BP monitor or pulse oximeter always takes their place. SDNN, RMSSD, pNN50 and the stress index
+are measured when the scan allows it, and the breathing rate is counted when the scan shows it; when
+it does not, the usual value for the person is shown.
+`SHOW_ESTIMATES: false` in `js/config.js` hides all of them, and the usual breathing rate.
+
+**How they are shown.** Since version 2.5 they look like every other reading on the screen and in the
+PDF, as on the Aurae report: name, what it is, and the number. There is no "Estimate" pill or grey box
+(versions 2.0 to 2.4 had both). Two things still set them apart:
+
+| On a calculated value | Why |
+|---|---|
+| One line under the number saying where it comes from, for example "Worked out from your heart rate, age, height and weight, not measured. For your own reading, use a BP monitor." | The number is not a reading of the person |
+| No typical range, no verdict (Typical, High, Low), not counted in "readings in the typical range" | The blood pressure formula gives between 93 and 121 for everybody, and the oxygen formula 93 to 98: a verdict would tell a person with high blood pressure or low oxygen that theirs is typical |
+
+For scale, the Aurae report of 2026-08-18 shows its numbers without any such line: its systolic 114 is
+exactly what the same formula gives for the same heart rate, age, height and weight, and its cardiac
+output (8.6 litres a minute at a heart rate of 53) means 162 ml a heartbeat, about twice what a heart
+pumps at rest. Its only note is a general disclaimer on the last page.
 
 **Blood pressure, stroke volume, cardiac output** (`js/calc.js`, `circulation`). From the heart rate
 read by the scan and from age, height and weight. The formula is the one in US patent 9,485,345
@@ -185,7 +199,7 @@ at 16 to 19 years, 37.5 at 30 to 39, 24.4 at 50 to 59, 17.8 at 70 to 79); the ta
   People of the same age, sex and heart rate differ widely: in the paper, SDNN of men aged 30 to 39
   runs from 11 to 129 ms around the middle value of 37.5.
 - A higher heart rate or a higher age gives lower values and a higher stress index, for everyone. So
-  no stress level (low, normal, elevated, high) is shown with the estimate.
+  no stress level (low, normal, elevated, high) is shown with the usual value.
 - The paper used 10-second recordings lying down. Over a whole minute SDNN is usually somewhat higher.
 - Example, a man of 39 with a heart rate of 74: SDNN 25 ms, RMSSD 22 ms, pNN50 2%, stress index 349.
   For scale: an Aurae report of the same person on another day, at a heart rate of 53, shows SDNN
@@ -245,11 +259,12 @@ What that means:
   the real ones, so it was replaced before release. (Sideways movement showed a clear rhythm at 29 a
   minute on the real phone scan that was not the breathing.)
 
-It stays marked as an estimate until real scans have been checked against counted breaths.
+Since version 2.5 a counted rate is shown as a reading of the scan, like the heart rate, with its typical
+range (12 to 20) and a verdict. Neither has yet been checked against a device on real faces.
 
 **Breathing rate when the scan cannot count it** (`js/calc.js`, `typicalBreathing`). The card then
-shows the usual value for the person, with the words "Estimate: the usual value for your age, sex and
-heart rate. Your breaths could not be counted in this scan."
+shows the usual value for the person, with the line "The usual value for your age, sex and heart
+rate. Your breaths could not be counted in this scan."
 
 | Value | How it is worked out |
 |---|---|
@@ -487,7 +502,7 @@ Google Sheet "Twin Face Scan":
 | Tab | What it holds |
 |---|---|
 | Scans | One row per scan attempt, with or without a reading (89 columns) |
-| Accuracy check | Counts, reasons for no reading, scan heart rate against device pulse, formula estimates against device readings |
+| Accuracy check | Counts, reasons for no reading, scan heart rate against device pulse, calculated blood pressure and oxygen against device readings |
 | Column guide | What every column holds and how it is worked out |
 | Raw data | Exactly what the page sent, including the colour signal, so any reading can be worked out again |
 
@@ -536,7 +551,7 @@ with that Scan ID (and without `"what":"cells"`), order them by `part`, and join
   the sheet's script editor (Extensions > Apps Script), run `setup`, and send a value with the same
   key from `saveToSheet` in `js/app.js`.
 - Range bars: `BANDS` in `js/report.js`.
-- Estimates on or off: `SHOW_ESTIMATES` in `js/config.js`.
+- Calculated values on or off: `SHOW_ESTIMATES` in `js/config.js`.
 - Holding the camera's exposure and white balance during the scan: `HOLD_CAMERA` in `js/config.js`
   (`'off'` = never, `'test'` = only with `&diag`, `'on'` = for everyone). It is off. Before it is
   switched on it has to be tried on real phones with the exposure time and colour temperature of the
@@ -553,10 +568,10 @@ node tests/signal_bench.js js/engine.js --n 300 --A 0.5,0.8 --broad      the sam
 node tests/breath_bench.js js/engine.js      breathing rate on made-up signs: how often a rate is given without breathing, how often and how close with it
 python3 tests/make_test_video.py <folder> <name> --picture face.png --kind mac --hr 72 --pulse 0.06      a realistic test video with a known pulse
 node tests/run_video.js <folder> <name>                  capture and engine on such a video
-node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder>     whole page in a browser with the video as the camera (NO_DEVICE=1 in front: no device readings typed in, so the estimates show)
+node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder>     whole page in a browser with the video as the camera (NO_DEVICE=1 in front: no device readings typed in, so the calculated values show)
 python3 tests/move_video.py <steady .y4m> <out .y4m> shift|shake|shade      the same video with the face shifting 20 seconds in, shaking like a phone in the hand, or with a bright light coming into the picture, for e2e
 node tests/run_engine.js <traces folder> <scans.csv>     engine against the earlier synthetic scans (three-box format)
-node tests/shot_results.js <pictures folder>             pictures of the screens and two PDFs: with device readings, and with estimates
+node tests/shot_results.js <pictures folder>             pictures of the screens and two PDFs: with device readings, and with calculated values
 node tests/width_check.js <pictures folder>              every screen at nine widths, 320 to 1280: nothing may stick out sideways
 node tests/wording_check.js <pictures folder>            phone or computer wording on phones, a tablet and laptops
 ```
