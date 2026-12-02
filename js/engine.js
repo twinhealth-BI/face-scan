@@ -1,11 +1,12 @@
 /*
  * Twin face scan - pulse engine
  *
- * Takes the colour of three skin areas (forehead and both cheeks) for every camera frame,
- * with the real time of every frame, and works out:
+ * Takes the colour of 36 small cells of facial skin for every camera frame (from track.js), with the real
+ * time of every frame, and works out:
  *   heart rate, heart rate at the start and end of the scan, beat-to-beat intervals,
  *   heart rate variability (SDNN, RMSSD, pNN50), stress index, breathing rate
  *   and a quality grade that decides whether a reading is shown or withheld.
+ * (It still takes the three skin boxes of page version 1 as well, so scans saved then can be replayed.)
  *
  * Works in the browser (window.TwinPulse) and in Node (require), so the same code is tested
  * against scans with known answers.
@@ -13,12 +14,15 @@
  * Rules the engine follows:
  *   1. Never assume a frame rate. Every frame carries its own capture time; the signal is put on
  *      an even 30-samples-a-second grid from those times before anything else is done.
- *   2. Three independent readings of the pulse on each skin area: POS and CHROM (published
- *      colour-difference methods) and the green channel. A heart rate is reported only when at
- *      least two of the three agree and it stands clear of the next-best candidate.
- *   3. The heart rate is followed through the scan second by second, so a rate that is settling
- *      after activity is still read correctly.
- *   4. Parts of the scan with movement, a camera pause or a brightness jump are left out rather
+ *   2. Cells count by how steady they are. Cells that are not skin, or sit on an edge, count little or
+ *      nothing; the rest are dealt into three separate sets of skin (composeAreas).
+ *   3. Three readings of the pulse on each set: POS and CHROM (published colour-difference methods) and
+ *      the least-noise mix (mixPulse). A heart rate is reported only when at least two of the three
+ *      readings and at least two of the three sets of skin agree, and it stands clear of the next-best
+ *      candidate (see "When is a reading shown?" in analyze).
+ *   4. The heart rate is followed through the scan second by second, in 20-second windows, so a rate
+ *      that is settling after activity is still read.
+ *   5. Parts of the scan with movement, a camera pause or a brightness jump are left out rather
  *      than failing the whole scan.
  */
 (function (root, factory) {
@@ -27,10 +31,13 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var VERSION = 'twin-pulse-1.2';
+  var VERSION = 'twin-pulse-2.0';
   var FS = 30;                     // samples a second after resampling
   var HR_MIN = 42, HR_MAX = 190;   // heart rates searched, beats a minute
-  var WIN_S = 10, HOP_S = 1;       // sliding window used to follow the heart rate
+  // 20 s: twice as long as in version 1. A weak pulse stands twice as far above the noise in a window
+  // twice as long, and a resting heart rate changes little within 20 s.
+  var WIN_DEFAULT = 20;            // seconds
+  var WIN_S = WIN_DEFAULT, HOP_S = 1;       // sliding window used to follow the heart rate
   var NFFT = 4096;
   var STEP = FS / NFFT * 60;       // width of one frequency bin in beats a minute (0.44)
   var BIN_LO = Math.floor(HR_MIN / STEP), BIN_HI = Math.ceil(HR_MAX / STEP), NB = BIN_HI - BIN_LO + 1;
@@ -201,8 +208,58 @@
     return bandpass(x, FS, 0.65, 3.6, 0.15);
   }
 
+  /*
+   * Least-noise mix. A heartbeat changes red, green and blue in known proportions (about 0.33 : 0.77 : 0.53).
+   * Of all the ways of mixing the three colours that pass a change of exactly those proportions at full
+   * size, this takes the one that lets the least of everything else through, worked out from how the three
+   * colours of this scan move together in the heart-rate band. Where the brightness of the skin is steady
+   * it uses brightness too (the largest part of a heartbeat's colour change); where brightness is noisy
+   * it leaves it out by itself. ref (optional) is the brightness of the background: the part of each
+   * colour that moves with it (camera exposure, room light) is taken out first.
+   */
+  var PULSE_MIX = [0.33, 0.77, 0.53];
+  function mixPulse(R, G, B, ref, valid) {
+    var n = R.length, L = Math.round(1.6 * FS), i, a, b;
+    var src = [R, G, B], X = [];
+    for (a = 0; a < 3; a++) {
+      var slow = runningMean(src[a], L), x = new Float64Array(n);
+      for (i = 0; i < n; i++) x[i] = src[a][i] / (slow[i] || 1) - 1;
+      X.push(bandpass(x, FS, 0.65, 3.6, 0.15));
+    }
+    if (ref) {
+      var rr = 0;
+      for (i = 0; i < n; i++) if (!valid || valid[i]) rr += ref[i] * ref[i];
+      if (rr > 0) for (a = 0; a < 3; a++) {
+        var xr = 0;
+        for (i = 0; i < n; i++) if (!valid || valid[i]) xr += X[a][i] * ref[i];
+        var beta = xr / rr;
+        for (i = 0; i < n; i++) X[a][i] -= beta * ref[i];
+      }
+    }
+    // how the three colours move together
+    var C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], cnt = 0;
+    for (i = 0; i < n; i++) if (!valid || valid[i]) { cnt++; for (a = 0; a < 3; a++) for (b = a; b < 3; b++) C[a][b] += X[a][i] * X[b][i]; }
+    if (cnt < 100) return new Float64Array(n);
+    var tr = 0;
+    for (a = 0; a < 3; a++) for (b = a; b < 3; b++) { C[a][b] /= cnt; C[b][a] = C[a][b]; }
+    for (a = 0; a < 3; a++) tr += C[a][a];
+    for (a = 0; a < 3; a++) C[a][a] += 0.02 * tr / 3;                 // a little caution, so no colour is trusted blindly
+    // w = C^-1 p / (p' C^-1 p): solve C w = p
+    var det = C[0][0] * (C[1][1] * C[2][2] - C[1][2] * C[2][1]) - C[0][1] * (C[1][0] * C[2][2] - C[1][2] * C[2][0]) + C[0][2] * (C[1][0] * C[2][1] - C[1][1] * C[2][0]);
+    if (!(Math.abs(det) > 1e-40)) return new Float64Array(n);
+    var p = PULSE_MIX, inv = [
+      [(C[1][1] * C[2][2] - C[1][2] * C[2][1]) / det, (C[0][2] * C[2][1] - C[0][1] * C[2][2]) / det, (C[0][1] * C[1][2] - C[0][2] * C[1][1]) / det],
+      [(C[1][2] * C[2][0] - C[1][0] * C[2][2]) / det, (C[0][0] * C[2][2] - C[0][2] * C[2][0]) / det, (C[0][2] * C[1][0] - C[0][0] * C[1][2]) / det],
+      [(C[1][0] * C[2][1] - C[1][1] * C[2][0]) / det, (C[0][1] * C[2][0] - C[0][0] * C[2][1]) / det, (C[0][0] * C[1][1] - C[0][1] * C[1][0]) / det]];
+    var w = [0, 0, 0], g = 0;
+    for (a = 0; a < 3; a++) { for (b = 0; b < 3; b++) w[a] += inv[a][b] * p[b]; g += w[a] * p[a]; }
+    var out = new Float64Array(n);
+    for (i = 0; i < n; i++) out[i] = -(w[0] * X[0][i] + w[1] * X[1][i] + w[2] * X[2][i]) / g;      // a heartbeat darkens the skin, and points up here
+    return out;
+  }
+
   // ------------------------------------------------------------------ spectra over time
-  // Power of x in each sliding 10 s window, for the heart-rate bins only -> [slice][bin]
+  // Power of x in each sliding window (WIN_S seconds), for the heart-rate bins only -> [slice][bin]
   function slidingSpectra(x, sliceOk) {
     var L = Math.round(WIN_S * FS), hop = Math.round(HOP_S * FS), w = hann(L), out = [];
     var re = new Float64Array(NFFT), im = new Float64Array(NFFT);
@@ -285,6 +342,121 @@
     return out;
   }
 
+  // ------------------------------------------------------------------ cells into skin areas
+  /*
+   * scan.cells = { count, data: [frame][cell][r, g, b] as one flat list, ok: [frame][cell] 1 or 0 (cell fully in the picture) }
+   *
+   * Which cells count, and how much:
+   *   1. A cell must have been inside the picture for at least 98 in 100 frames.
+   *   2. It must look like the person's skin: its colour mix within a set distance of the typical cell of the
+   *      cheek rows, and its brightness between 0.35 and 2.2 times that cell's (leaves out hair, eyebrows,
+   *      glasses, background, clothes).
+   *   3. How much it counts = 1 / colour noise squared. Colour noise = how much the cell's
+   *      colour-difference signal swings in the heart-rate band, as a share of its level. A cell on an edge
+   *      or a moving mouth is noisy and counts little; a calm stretch of cheek counts a lot. No cell counts
+   *      more than 3 times the typical cell, and cells under a tenth of the typical cell are left out.
+   * The cells kept are dealt into three sets of equal total weight, heaviest first, so each set is a
+   * separate reading of the same pulse with similar noise. The colour of a set is the weighted average of its cells.
+   */
+  function composeAreas(scan, t, grid, valid) {
+    var C = scan.cells, nc = C.count, n = t.length, N = grid.length, data = C.data, okc = C.ok, c, i, ch;
+    var cells = [], L16 = Math.round(1.6 * FS);
+    for (c = 0; c < nc; c++) {
+      var seen = 0;
+      for (i = 0; i < n; i++) seen += okc ? okc[i * nc + c] : 1;
+      if (seen < 0.98 * n) { cells.push({ kept: false, why: 'outside' }); continue; }
+      var col = [new Float64Array(n), new Float64Array(n), new Float64Array(n)], last = [0, 0, 0], started = false;
+      for (i = 0; i < n; i++) {
+        var have = !okc || okc[i * nc + c];
+        for (ch = 0; ch < 3; ch++) { if (have) last[ch] = data[(i * nc + c) * 3 + ch]; col[ch][i] = last[ch]; }
+        if (have && !started) { started = true; for (var z = 0; z < i; z++) for (ch = 0; ch < 3; ch++) col[ch][z] = last[ch]; }
+      }
+      var R = resample(t, col[0], grid), G = resample(t, col[1], grid), B = resample(t, col[2], grid);
+      var mr = mean(R), mg = mean(G), mb = mean(B), sum = mr + mg + mb || 1;
+      cells.push({ kept: true, R: R, G: G, B: B, luma: 0.299 * mr + 0.587 * mg + 0.114 * mb, r: mr / sum, g: mg / sum });
+    }
+    // the person's skin colour: the typical cell of the cheek rows (rows 3 and 4 of 6), or of all cells if those are missing
+    var cols = Math.round(nc / 6), ref = [];
+    for (c = 2 * cols; c < 4 * cols && c < nc; c++) if (cells[c].kept) ref.push(cells[c]);
+    if (ref.length < 3) ref = cells.filter(function (q) { return q.kept; });
+    var report = { cells: nc, used: 0, left_out: { outside: 0, not_skin: 0, noisy: 0 } };
+    if (!ref.length) { report.left_out.outside = nc; return { names: [], areas: {}, report: report }; }
+    var r0 = median(ref.map(function (q) { return q.r; })), g0 = median(ref.map(function (q) { return q.g; })), l0 = median(ref.map(function (q) { return q.luma; }));
+    var list = [];
+    for (c = 0; c < nc; c++) {
+      var q = cells[c];
+      if (!q.kept) { report.left_out.outside++; continue; }
+      var skin = q.luma > 30 && q.luma < 240 && q.luma > 0.35 * l0 && q.luma < 2.2 * l0 && Math.abs(q.r - r0) < 0.06 && Math.abs(q.g - g0) < 0.035;
+      if (!skin) { q.kept = false; q.why = 'not_skin'; report.left_out.not_skin++; continue; }
+      var cr = runningMean(q.R, L16), cg = runningMean(q.G, L16), cb = runningMean(q.B, L16);
+      var x1 = new Float64Array(N), x2 = new Float64Array(N);
+      for (i = 0; i < N; i++) { var rr = q.R[i] / (cr[i] || 1), gg = q.G[i] / (cg[i] || 1), bb = q.B[i] / (cb[i] || 1); x1[i] = gg - bb; x2[i] = gg + bb - 2 * rr; }
+      var f1 = bandpass(x1, FS, 0.65, 3.6, 0.15), f2 = bandpass(x2, FS, 0.65, 3.6, 0.15);
+      var v1 = 0, v2 = 0, cnt = 0;
+      for (i = 0; i < N; i++) if (valid[i]) { v1 += f1[i] * f1[i]; v2 += f2[i] * f2[i]; cnt++; }
+      var alpha = Math.sqrt(v1 / (v2 + 1e-30)), vs = 0;
+      for (i = 0; i < N; i++) if (valid[i]) { var sv = f1[i] + alpha * f2[i]; vs += sv * sv; }
+      q.noise = Math.sqrt(vs / Math.max(cnt, 1));               // swing of the colour-difference signal, as a share of the level
+      q.index = c; list.push(q);
+    }
+    if (!list.length) return { names: [], areas: {}, report: report };
+    // q.e = how much the cell counts in the pulse signal (1 / colour noise squared), capped and floored;
+    // q.w = the weight its raw colour gets so that it counts that much (a dark cell needs a larger one)
+    list.forEach(function (q) { q.e = 1 / (Math.max(q.noise, 1e-6) * Math.max(q.noise, 1e-6)); });
+    var eTyp = median(list.map(function (q) { return q.e; }));
+    list = list.filter(function (q) { if (q.e < 0.1 * eTyp) { q.kept = false; q.why = 'noisy'; report.left_out.noisy++; return false; } return true; });
+    list.forEach(function (q) { if (q.e > 3 * eTyp) q.e = 3 * eTyp; q.w = q.e / q.luma; });
+    list.sort(function (a, b) { return b.e - a.e; });
+    var k = Math.min(3, list.length), sets = [], names = [], areas = {};
+    for (i = 0; i < k; i++) sets.push({ w: 0, e: 0, cells: [], R: new Float64Array(N), G: new Float64Array(N), B: new Float64Array(N) });
+    list.forEach(function (q) {
+      var s = sets[0];
+      for (var j = 1; j < k; j++) if (sets[j].e < s.e) s = sets[j];
+      s.w += q.w; s.e += q.e; s.cells.push(q.index);
+      for (var u = 0; u < N; u++) { s.R[u] += q.w * q.R[u]; s.G[u] += q.w * q.G[u]; s.B[u] += q.w * q.B[u]; }
+    });
+    sets.forEach(function (s, j) {
+      for (var u = 0; u < N; u++) { s.R[u] /= s.w; s.G[u] /= s.w; s.B[u] /= s.w; }
+      names.push('s' + (j + 1)); areas['s' + (j + 1)] = { R: s.R, G: s.G, B: s.B };
+    });
+    report.used = list.length;
+    report.sets = sets.map(function (s) { return s.cells; });
+    // per cell, for the record: brightness, colour noise in hundredths of a percent, share of the total weight in percent (0 = left out)
+    var eAll = 0; list.forEach(function (q) { eAll += q.e; });
+    report.brightness = cells.map(function (q) { return q.luma != null ? Math.round(q.luma) : 0; });
+    report.noise = cells.map(function (q) { return q.noise != null ? Math.round(q.noise * 1e4 * 10) / 10 : 0; });
+    report.weight = cells.map(function (q) { return q.kept && q.e ? Math.round(1000 * q.e / eAll) / 10 : 0; });
+    report.raw_weight = cells.map(function (q) { return q.kept && q.w ? q.w : 0; });      // weight given to each cell's raw colour
+    return { names: names, areas: areas, report: report };
+  }
+
+  /*
+   * The colour of the three skin sets for every camera frame, from the cells and the weights the analysis chose
+   * (report = result.cells). This is what is saved with a scan, so the analysis can be repeated later from the saved signal.
+   */
+  function setsFromCells(scan, report) {
+    var out = {};
+    if (!scan || !scan.cells || !report || !report.sets) return out;
+    var nc = scan.cells.count, data = scan.cells.data, okc = scan.cells.ok, n = scan.t.length, w = report.raw_weight;
+    report.sets.forEach(function (cellsOfSet, j) {
+      var series = new Array(n), tot = 0, last = cellsOfSet.map(function () { return [0, 0, 0]; }), i, u;
+      cellsOfSet.forEach(function (c) { tot += w[c]; });
+      // the value of a cell that is briefly outside the picture is held, as in the analysis
+      for (u = 0; u < cellsOfSet.length; u++) for (i = 0; i < n; i++) { var c0 = cellsOfSet[u]; if (!okc || okc[i * nc + c0]) { last[u] = [data[(i * nc + c0) * 3], data[(i * nc + c0) * 3 + 1], data[(i * nc + c0) * 3 + 2]]; break; } }
+      for (i = 0; i < n; i++) {
+        var r = 0, g = 0, b = 0;
+        for (u = 0; u < cellsOfSet.length; u++) {
+          var c = cellsOfSet[u], o = (i * nc + c) * 3;
+          if (!okc || okc[i * nc + c]) last[u] = [data[o], data[o + 1], data[o + 2]];
+          r += w[c] * last[u][0]; g += w[c] * last[u][1]; b += w[c] * last[u][2];
+        }
+        series[i] = [r / tot, g / tot, b / tot];
+      }
+      out['s' + (j + 1)] = series;
+    });
+    return out;
+  }
+
   // ------------------------------------------------------------------ main analysis
   /*
    * scan = {
@@ -297,6 +469,7 @@
    */
   function analyze(scan, opts) {
     opts = opts || {};
+    WIN_S = opts.window_s || WIN_DEFAULT;
     var t = scan.t, n = t ? t.length : 0;
     var res = { version: VERSION, ok: false, reason: '', grade: 'Low' };
     if (!n || n < 150) { res.reason = 'too_few_frames'; return res; }
@@ -358,15 +531,24 @@
       res.face_lost_share = lost / N;
     }
 
-    // ---- colour of each area on the grid
-    var names = Object.keys(scan.rois).filter(function (nm) { return scan.rois[nm] && scan.rois[nm].length === n; });
-    if (!names.length) { res.reason = 'no_skin_signal'; return res; }
-    var areas = {};
-    names.forEach(function (nm) {
-      var src = scan.rois[nm], r = new Float64Array(n), g = new Float64Array(n), b = new Float64Array(n);
-      for (var q = 0; q < n; q++) { r[q] = src[q][0]; g[q] = src[q][1]; b[q] = src[q][2]; }
-      areas[nm] = { R: resample(t, r, grid), G: resample(t, g, grid), B: resample(t, b, grid) };
-    });
+    // ---- colour of each skin area on the grid
+    // New capture: 36 small cells that stay on the same skin. The steady ones are put together into three
+    // sets of skin (composeAreas). Old capture: three boxes, used as they are.
+    var names, areas = {};
+    if (scan.cells && scan.cells.data) {
+      var made = composeAreas(scan, t, grid, valid);
+      res.cells = made.report;
+      if (!made.names.length) { res.reason = 'no_skin_signal'; return res; }
+      names = made.names; areas = made.areas;
+    } else {
+      names = Object.keys(scan.rois || {}).filter(function (nm) { return scan.rois[nm] && scan.rois[nm].length === n; });
+      if (!names.length) { res.reason = 'no_skin_signal'; return res; }
+      names.forEach(function (nm) {
+        var src = scan.rois[nm], r = new Float64Array(n), g = new Float64Array(n), b = new Float64Array(n);
+        for (var q = 0; q < n; q++) { r[q] = src[q][0]; g[q] = src[q][1]; b[q] = src[q][2]; }
+        areas[nm] = { R: resample(t, r, grid), G: resample(t, g, grid), B: resample(t, b, grid) };
+      });
+    }
 
     // an area is used only if it looks like lit skin (not too dark, not burnt out, red above blue)
     var usable = [];
@@ -428,7 +610,17 @@
     if (okCount < 8) { res.reason = res.movement_share > 0.2 ? 'too_much_movement' : 'interrupted'; return res; }
 
     // ---- candidate pulse signals: 3 readings x (each area + all areas together)
-    var METHODS = { POS: posPulse, CHROM: chromPulse, GREEN: greenPulse };
+    // brightness of the background in the heart-rate band, for the least-noise mix
+    var bgRef = null;
+    if (scan.bg && scan.bg.length === n) {
+      var bl2 = new Float64Array(n);
+      for (i = 0; i < n; i++) bl2[i] = 0.299 * scan.bg[i][0] + 0.587 * scan.bg[i][1] + 0.114 * scan.bg[i][2];
+      var bg2 = resample(t, bl2, grid), bgSlow = runningMean(bg2, Math.round(1.6 * FS));
+      if (mean(bg2) > 20) { for (i = 0; i < N; i++) bg2[i] = bg2[i] / (bgSlow[i] || 1) - 1; bgRef = bandpass(bg2, FS, 0.65, 3.6, 0.15); }
+    }
+    var ALL = { POS: posPulse, CHROM: chromPulse, GREEN: greenPulse, MIX: function (R, G, B) { return mixPulse(R, G, B, opts.mix_no_bg ? null : bgRef, valid); } };
+    var METHODS = {}, THIRD = opts.third || 'MIX';
+    ['POS', 'CHROM', THIRD].forEach(function (m) { METHODS[m] = ALL[m]; });
     var sets = usable.map(function (nm) { return { name: nm, c: areas[nm] }; });
     if (usable.length > 1) sets.push({ name: 'all', c: all });
     var cands = [];
@@ -470,7 +662,7 @@
     }
     var byMethod = {};
     Object.keys(METHODS).forEach(function (m) { byMethod[m] = groupEvidence(cands.filter(function (c) { return c.method === m; })); });
-    var F = combine([byMethod.POS, byMethod.CHROM, byMethod.GREEN]);
+    var F = combine([byMethod.POS, byMethod.CHROM, byMethod[THIRD]]);
     var used = [];
     for (ti = 0; ti < T; ti++) if (sliceOk[ti]) used.push(ti);
     var path = followPath(F), hrT = pathRates(F, path);
@@ -517,7 +709,7 @@
         oneHalfPath[ti] = ob2;
       }
       var clearIn = 0, dbg = { half: [], main: [], onehalf: [] };
-      ['POS', 'CHROM', 'GREEN'].forEach(function (m) {
+      ['POS', 'CHROM', THIRD].forEach(function (m) {
         var ph = methodPower(m, halfPath), pm = methodPower(m, path), po = oneHalfInBand ? methodPower(m, oneHalfPath) : 0;
         dbg.half.push(round1(ph)); dbg.main.push(round1(pm)); dbg.onehalf.push(round1(po));
         if ((ph >= (opts.halfMin || 3.0) && ph >= 0.5 * pm) || (ph >= (opts.halfMin || 2.5) && po >= 2.5)) clearIn++;
@@ -549,7 +741,7 @@
     }
     var vote = {};
     Object.keys(METHODS).forEach(function (m) { vote[m] = agreement(combine([byMethod[m]])); });
-    var votes = (vote.POS >= 0.6 ? 1 : 0) + (vote.CHROM >= 0.6 ? 1 : 0) + (vote.GREEN >= 0.6 ? 1 : 0);
+    var votes = (vote.POS >= 0.6 ? 1 : 0) + (vote.CHROM >= 0.6 ? 1 : 0) + (vote[THIRD] >= 0.6 ? 1 : 0);
     var areaAgree = 0;
     usable.forEach(function (nm) {
       var groups = Object.keys(METHODS).map(function (m) { return groupEvidence(cands.filter(function (c) { return c.area === nm && c.method === m; })); });
@@ -593,7 +785,7 @@
     var hrv = beats ? intervalStats(beats.times, beats.clean, beats.trusted) : null;
     var tn = beats ? timingNoise(pulse, hrLo / 60, hrHi / 60, hrSpec / 60) : null;   // how precisely the beats can be timed
 
-    // ---- the same beats timed twice, from two separate patches of skin: forehead and cheeks (see crossStats)
+    // ---- the same beats timed twice, from two separate patches of skin: the first skin area and the others (see crossStats)
     function pulseOf(areaNames) {
       var list = cands.filter(function (c) { return areaNames.indexOf(c.area) >= 0; }), top = 0, w = 0, out = new Float64Array(N), q;
       list.forEach(function (c) { if (c.on > top) top = c.on; });
@@ -608,8 +800,8 @@
       return out;
     }
     var cross = null;
-    if (usable.indexOf('fh') >= 0 && (usable.indexOf('cl') >= 0 || usable.indexOf('cr') >= 0)) {
-      var pulseA = pulseOf(['fh']), pulseB = pulseOf(['cl', 'cr']);
+    if (usable.length >= 2) {
+      var pulseA = pulseOf([usable[0]]), pulseB = pulseOf(usable.slice(1));
       var beatsA = pulseA ? findBeats(pulseA, timingOk, hrLo / 60, hrHi / 60, hrT, T, L, hop) : null;
       var beatsB = pulseB ? findBeats(pulseB, timingOk, hrLo / 60, hrHi / 60, hrT, T, L, hop) : null;
       if (beatsA && beatsB) cross = crossStats(beatsA, beatsB);
@@ -618,25 +810,36 @@
 
     // heart rate over the whole scan = beats counted divided by time when the beats are clean, else the path average
     var hr = hrSpec, hrSource = 'path';
-    if (counted && counted.clean_share >= 0.9 && beatGap <= 3) { hr = counted.mean_hr; hrSource = 'beats'; }
+    // (and single beats can be timed to 60 ms or better; with a weaker pulse the followed rate is the more exact of the two)
+    if (counted && counted.clean_share >= 0.9 && beatGap <= 3 && tn && tn.sigma_ms <= 60) { hr = counted.mean_hr; hrSource = 'beats'; }
 
     // ---- quality grade
     res.quality = {
       margin: round1(margin * 100) / 100,       // evidence on the pulse path minus the best rival path
       strength_db: round1(strengthDb),          // pulse above the noise floor
-      readings_agree: votes,                    // of 3: POS, CHROM, green
+      readings_agree: votes,                    // of 3: POS, CHROM and the least-noise mix
       areas_agree: areaAgree, areas_used: usable.length,
       beat_gap_bpm: beatGap == null ? null : round1(beatGap),
       beat_timing_error_ms: tn ? round1(tn.sigma_ms) : null,   // typical error in timing one beat, from the noise next to the pulse
-      vote_pos: round1(vote.POS * 100) / 100, vote_chrom: round1(vote.CHROM * 100) / 100, vote_green: round1(vote.GREEN * 100) / 100
+      vote_pos: round1(vote.POS * 100) / 100, vote_chrom: round1(vote.CHROM * 100) / 100, vote_green: round1(vote[THIRD] * 100) / 100      // the third reading (the least-noise mix; the name is kept from version 1)
     };
-    // Grade thresholds were set on 1,000 test scans with known heart rates (compressed video, the hardest case):
-    //   High   = every reading given was within 3 bpm of the truth
-    //   Medium = about 98 in 100 within 3 bpm
-    //   Low    = no reading is given; the person is asked to scan again
-    var grade = 'Low', gapOk = beatGap == null || beatGap <= 4;
-    if (strengthDb >= 6.5 && margin >= 0.3 && votes >= 2 && gapOk) grade = 'High';
-    else if (strengthDb >= 5.5 && margin >= 0.4 && votes >= 2 && gapOk) grade = 'Medium';
+    // When is a reading shown? Three things must hold together:
+    //   1. margin: the pulse path stands clear of the best path anywhere else in the range
+    //      (1.6 or more = High, 1.3 or more = Medium)
+    //   2. at least 2 of the 3 separate sets of skin find the same rate on their own
+    //   3. at least 2 of the 3 ways of reading the pulse find it too
+    // How these numbers were set (tests/signal_bench.js): 2,300 made-up scans with camera noise and movement
+    // of the size measured on real devices, but with no pulse at all, gave no reading under this rule; the
+    // nearest came to a margin of 1.18. Made-up scans with a weak pulse that passed the rule were all
+    // within 3 bpm of the true rate.
+    // Low = no reading is given; the person is asked to scan again.
+    var beatsTimed = !!(tn && tn.sigma_ms <= 60);
+    // Counting beats is a further check on the rate, but only when single beats can be timed (to 60 ms or
+    // better): with a weak pulse the count is noise, and the followed rate stands on its own.
+    var grade = 'Low', gapOk = beatGap == null || !beatsTimed || beatGap <= 4;
+    var setsNeeded = Math.min(2, usable.length);
+    if (margin >= (opts.marginHigh || 1.6) && areaAgree >= setsNeeded && votes >= 2 && gapOk) grade = 'High';
+    else if (margin >= (opts.marginMedium || 1.3) && areaAgree >= setsNeeded && votes >= 2 && gapOk) grade = 'Medium';
     res.grade = grade;
     res.hr_source = hrSource;
     res.hr_track = Array.prototype.map.call(hrT, round1);
@@ -702,6 +905,11 @@
 
     // ---- breathing rate
     res.breathing = breathingRate({ lum: lum, valid: valid, beats: beats, hrv: hrv, gy: gy, gs: gs });
+    // Held back for now. On realistic test videos the slow drift of a head was taken for breathing: of 15
+    // videos with 16 breaths a minute, 5 got a breathing rate and none was within 2. The rate is still
+    // worked out and saved with the scan (candidate), so it can be checked against real scans and counted
+    // breaths before it is shown again.
+    if (!opts.show_breathing && res.breathing) { res.breathing.candidate = res.breathing.ok ? res.breathing.rate : null; res.breathing.ok = false; res.breathing.held_back = true; }
     return res;
   }
 
@@ -1002,5 +1210,5 @@
     return { ok: rate != null, rate: rate != null ? round1(rate) : (head ? round1(head.rate) : null), agreeing_sources: agreeing, sources: brief };
   }
 
-  return { analyze: analyze, version: VERSION, _parts: { findBeats: findBeats, timingNoise: timingNoise, crossStats: crossStats, intervalStats: intervalStats, bandpass: bandpass, FS: FS } };
+  return { analyze: analyze, setsFromCells: setsFromCells, version: VERSION, _parts: { findBeats: findBeats, timingNoise: timingNoise, crossStats: crossStats, intervalStats: intervalStats, bandpass: bandpass, FS: FS } };
 });

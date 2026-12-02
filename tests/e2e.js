@@ -50,12 +50,15 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
   await page.waitForTimeout(15000);
   await page.screenshot({ path: `${shots}/${label}_2_scanning.png` });
   await page.waitForSelector('#s-result.is-on', { timeout: 120000 });
-  await page.waitForTimeout(2500);
+  // wait until the page has finished sending (with &diag in the address that is about 20 more deliveries)
+  await page.waitForFunction(() => !!window.TwinScanState.saveStatus, null, { timeout: 120000 }).catch(() => {});
+  await page.waitForTimeout(500);
   const out = await page.evaluate(() => {
     const s = window.TwinScanState, r = s.res;
     return { ok: r.ok, grade: r.grade, reason: r.reason, hr: r.heart_rate, unconfirmed: r.hr_unconfirmed, quality: r.quality, timing: r.timing, hrv: r.hrv, check: r.hrv_check, breathing: r.breathing,
       meta: s.scan.meta, values: s.lastValues, saved: document.getElementById('saved').textContent, status: s.saveStatus, summary: s.model.summary,
-      sizes: window.TwinStore.deliveries(s.lastItem).map(d => window.TwinStore.encode(d).length), signalChars: s.lastItem.signal.length };
+      sizes: window.TwinStore.deliveries(s.lastItem).map(d => window.TwinStore.encode(d).length), signalChars: s.lastItem.signal.length,
+      testBox: document.getElementById('diag').hidden ? '' : document.getElementById('diag').innerText.replace(/\n+/g, ' | ') };
   });
   await page.screenshot({ path: `${shots}/${label}_3_result.png`, fullPage: true });
   const err = out.ok ? Math.abs(out.hr - parseFloat(expected)) : NaN;
@@ -67,7 +70,9 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
   console.log('  breathing', JSON.stringify(out.breathing));
   console.log('  summary', JSON.stringify(out.summary), '| posture', out.values.posture, '| values sent', Object.keys(out.values).length);
   console.log('  sending: page says "' + out.saved + '" (' + out.status + '); deliveries caught', sent.length, 'sizes', sent.map(b => b.length).join(', '), '| planned sizes', out.sizes.join(', '), '| signal characters', out.signalChars);
-  if (sent.length) { const first = new URLSearchParams(sent[0]); const rec = JSON.parse(first.get('entry.1263414640')); console.log('  first delivery: kind', rec.kind, 'scan', rec.values.scan_id, 'heart rate', rec.values.heart_rate, 'details chars', (first.get('entry.1546343863') || '').length); }
+  if (sent.length) { const first = new URLSearchParams(sent[0]); const rec = JSON.parse(first.get('entry.1263414640')); console.log('  first delivery: kind', rec.kind, 'scan', rec.values.scan_id, 'heart rate', rec.values.heart_rate, 'details chars', (first.get('entry.1546343863') || '').length);
+    const det = JSON.parse(first.get('entry.1546343863') || '{}'); console.log('  details hold:', Object.keys(det).map(k => k + ' ' + JSON.stringify(det[k]).length).join(', ')); }
+  if (out.testBox) console.log('  test box:', out.testBox);
   if (logs.length) console.log('  page messages:', JSON.stringify(logs.slice(0, 8)));
   await browser.close();
 })();

@@ -114,7 +114,7 @@
   var HINTS = {
     wait: 'Getting the camera ready', no_face: 'Bring your face inside the oval', closer: 'Move a little closer',
     farther: 'Move a little back', centre: 'Centre your face in the oval', straight: 'Keep your head straight',
-    dark: 'Too dark. Face a window or switch on a light', backlit: 'The light is behind you. Turn to face it',
+    dark: 'Too dark. Face a window or switch on a light', backlit: 'Your face is in shade. Turn to face a window or a lamp',
     bright: 'Too bright. Move out of direct light', still: 'Hold still', ok: 'Good. Hold still'
   };
   var phase = 'idle', okSince = 0, phaseAt = 0, lostSince = 0, openedAt = 0, wakeLock = null, traceBuf = [], rafId = 0;
@@ -213,7 +213,7 @@
     $('count').hidden = true; $('b-start-anyway').hidden = true;
     condSum = { n: 0, face: 0, bg: 0, light: {} };
     state.startEpoch = Date.now();
-    Cam.beginRecording();
+    Cam.beginRecording(cfg.SCAN_SECONDS);
   }
 
   // live trace under the picture: the green of the forehead with its slow drift removed
@@ -259,6 +259,8 @@
       var res;
       try { res = window.TwinPulse.analyze(scan); } catch (e) { res = { ok: false, reason: 'error', grade: 'Low' }; }
       if (forced && !res.ok) res.reason = forced;
+      // the colour of the three sets of skin the engine put together, frame by frame: this is what is saved
+      try { scan.rois = scan.cells && res.cells ? window.TwinPulse.setsFromCells(scan, res.cells) : (scan.rois || {}); } catch (e2) { scan.rois = {}; }
       state.scan = scan; state.res = res; state.cond = cond;
       showResult();
       saveToSheet();
@@ -323,6 +325,28 @@
       $('retry-tips').innerHTML = why[1].map(function (t) { return '<li>' + t + '</li>'; }).join('');
     }
     $('saved').textContent = '';
+    state.diagSending = ''; showDiag('');
+  }
+
+  // Test link (?diag in the link): a few facts about the scan under the result, and how far the sending of
+  // the full scan is, so the person testing knows when the page can be closed. Members never see this.
+  function showDiag(sending) {
+    var box = $('diag');
+    if (!state.diag || !box) return;
+    if (sending) state.diagSending = sending;
+    var res = state.res || {}, q = res.quality || {}, meta = (state.scan && state.scan.meta) || {};
+    var two = function (v) { return v == null ? 'not known' : String(Math.round(v * 100) / 100); };
+    var rows = [
+      ['Full scan', state.noSave ? 'Not sent (saving is switched off)' : (state.diagSending || 'Getting ready to send')],
+      ['Frames read', meta.frames != null ? meta.frames + (meta.frames_missed_by_page ? ', ' + meta.frames_missed_by_page + ' missed' : ', none missed') : 'none'],
+      ['Time for one frame', meta.read_ms != null ? meta.read_ms + ' ms to read the picture, ' + meta.track_ms + ' ms to follow the face' : 'not known'],
+      ['Pulse clearness', two(q.margin) + ' (1.3 or more is needed)'],
+      ['Agreement', (q.readings_agree != null ? q.readings_agree : 0) + ' of 3 ways of reading, ' + (q.areas_agree != null ? q.areas_agree : 0) + ' of 3 sets of skin'],
+      ['Closest rate found', res.ok ? Math.round(res.heart_rate) + ' bpm, shown as the heart rate'
+        : (res.hr_unconfirmed != null ? Math.round(res.hr_unconfirmed) + ' bpm, not sure enough to show' : 'none')]
+    ];
+    box.hidden = false;
+    box.innerHTML = '<h2>Test link</h2><dl>' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>'; }).join('') + '</dl>';
   }
 
   $('b-retry').addEventListener('click', function () { show('s-ready'); openCamera(); });
@@ -378,9 +402,11 @@
   // Skin tone group from the average skin colour seen by the camera (Individual Typology Angle).
   // A camera estimate only: exposure and white balance shift it, so it is for checking groups, not for labelling a person.
   function skinToneGroup(scan) {
-    if (!scan || !scan.rois || !scan.rois.fh.length) return '';
+    var keys = scan && scan.rois ? Object.keys(scan.rois) : [];
+    if (!keys.length) return '';
     var r = 0, g = 0, b = 0, n = 0;
-    ['fh', 'cl', 'cr'].forEach(function (k) { scan.rois[k].forEach(function (c) { r += c[0]; g += c[1]; b += c[2]; n++; }); });
+    keys.forEach(function (k) { scan.rois[k].forEach(function (c) { r += c[0]; g += c[1]; b += c[2]; n++; }); });
+    if (!n) return '';
     function lin(v) { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
     var R = lin(r / n), G = lin(g / n), B = lin(b / n);
     var Y = 0.2126 * R + 0.7152 * G + 0.0722 * B, Z = (0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.089;
@@ -388,6 +414,12 @@
     var L = 116 * f(Y) - 16, bb = 200 * (f(Y) - f(Z));
     var ita = Math.atan2(L - 50, bb) * 180 / Math.PI;
     return ita > 55 ? 'Very light' : ita > 41 ? 'Light' : ita > 28 ? 'Intermediate' : ita > 10 ? 'Tan' : ita > -30 ? 'Brown' : 'Dark';
+  }
+
+  // what the engine did with the 36 cells, without the long list of exact weights
+  function cellNotes(c) {
+    if (!c) return null;
+    return { cells: c.cells, used: c.used, left_out: c.left_out, sets: c.sets, brightness: c.brightness, noise: c.noise, weight: c.weight };
   }
 
   var REASON_WORDS = {
@@ -437,19 +469,28 @@
         scan_id: state.scanId, ok: res.ok, reason: res.reason, grade: res.grade, quality: res.quality, timing: res.timing, areas: res.areas,
         hr_track: res.hr_track, beat_times_s: res.beat_times_s, beats_clean_share: res.beats_clean_share, hrv: res.hrv, hrv_check: res.hrv_check,
         breathing: res.breathing, hr_unconfirmed: res.hr_unconfirmed, octave_corrected: res.octave_corrected, background_rhythm: res.background_rhythm,
-        face_lost_share: res.face_lost_share, brightness_jump_share: res.brightness_jump_share, capture: meta
+        face_lost_share: res.face_lost_share, brightness_jump_share: res.brightness_jump_share, capture: meta, cells: cellNotes(res.cells)
       },
-      signal: scan.t.length ? Store.packSignal(scan) : ''
+      signal: scan.t.length ? Store.packSignal(scan) : '',
+      // only when the link has ?diag: the colour of every cell for every frame, so a scan can be studied in full later
+      cells: state.diag && scan.t.length && scan.cells ? Store.packCells(scan) : ''
     };
     state.lastItem = item; state.lastValues = v;
     if (!cfg.FORM_ACTION || state.noSave) { state.saveStatus = 'not_sent'; return; }
-    Store.send(item).then(function (how) {
+    var id = state.scanId;
+    Store.send(item, function (done, total) {
+      if (state.scanId === id) showDiag('Sending, ' + done + ' of ' + total + ' parts. Keep this page open');
+    }).then(function (how) {
+      if (state.scanId !== id) return;                // a newer scan is on the screen
       state.saveStatus = how;
       $('saved').textContent = how === 'sent' ? 'Your readings have been sent to Twin.' : 'No connection. Your readings will be sent the next time you open this page.';
+      showDiag(how === 'sent' ? 'Sent. The page can be closed' : 'No connection. Kept on this device and sent the next time the page is opened');
     });
   }
 
   // the automated tests open the page with ?nosave so that test scans never reach the sheet
   state.noSave = /[?&]nosave\b/.test(location.search);
+  // ?diag in the link: also send the colour of every cell for every frame (about 20 more deliveries a scan)
+  state.diag = /[?&]diag\b/.test(location.search);
   if (!state.noSave) Store.flush();
 })();

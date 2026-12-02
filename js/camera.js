@@ -1,32 +1,50 @@
 /*
  * Twin face scan - camera
  *
- * Opens the front camera, finds the face, and for every camera frame records
+ * Opens the front camera and, for every camera frame, records
  *   - the real time of the frame (from the camera, never an assumed frame rate)
- *   - the average colour of three skin areas: forehead and both cheeks
+ *   - the average colour of 36 small cells of facial skin that stay on the same skin (see track.js)
  *   - the average colour of the background (top corners of the picture)
  *   - where the face is and how big it is
  * The video itself is never stored or sent anywhere: only these averages leave this file.
  *
- * Taking the colours is kept very light (a few thousand pixels a frame) and face finding runs
- * only a few times a second, so slower phones keep nearly every camera frame.
+ * Why it is built this way (learned from the first real scans on 2026-12-02):
+ *   - Reading the camera picture is the slow step on real devices, so the picture is read once per frame:
+ *     one window around the face, drawn at 232 x 288 and read back. Reading five separate boxes and finding
+ *     the face on every frame kept only 20 to 23 of the camera's 30 frames a second.
+ *   - The face finder is only asked a few times a second, and only says roughly where the face is. Keeping
+ *     the cells on the same skin, to a small part of a pixel, is done by track.js on every frame.
+ *   - The background is read from the same frame as the face, with the same read-back: a strip along the top
+ *     of the camera picture is drawn under the face window. The engine uses the background to take changes of
+ *     room light and camera exposure out of the skin colour, and that works far better when both belong to
+ *     the same frame than when the background is read a few times a second. Only on a slow device is it read
+ *     less often (see bgEvery).
+ *   - How long each step takes on the device is measured and saved with the scan (read_ms, track_ms,
+ *     frames missed), so a slow device shows up in the sheet.
  */
 window.TwinCamera = (function () {
   'use strict';
 
+  var Track = window.TwinTrack;
   var video = null, stream = null, track = null;
   var detector = null, detectorPromise = null, tracking = 'loading';   // 'loading' | 'detector' | 'guide'
-  var running = false, recording = false, frames = [];
-  var geo = null, lastSeen = -1e9, lastDetectAt = -1e9, detectEvery = 120, detectCost = 20, detectFails = 0;
-  var speed = 0, lastPos = null, lastFrameAt = 0, frameCount = 0, fpsLive = 0;
+  var running = false, recording = false;
+  var tr = null;                                   // the tracker for this camera session
+  var geo = null, lastSeen = -1e9, lastDetectAt = -1e9, detectCost = 15, detectFails = 0, lastScore = 0, tilt = 0;
+  var lastFrameAt = 0, frameCount = 0, fpsLive = 0;
   var onStatus = null, lastStatusAt = 0;
-  var live = { fh: [0, 0, 0], cl: [0, 0, 0], cr: [0, 0, 0], bg: [0, 0, 0] };
+  var bgNow = [0, 0, 0];
+  var bgEvery = 1, bgCost = 0;   // the background is read every frame; every 2nd or 6th when a frame with it takes too long
   var forceGuide = false;      // set when the person chooses to scan with the on-screen guide alone
+  var clocks = null, seenFlags = null, cost = null;
 
-  // one small canvas holds all five colour patches side by side
-  var TILE = { fh: { x: 0, w: 64, h: 24 }, cl: { x: 64, w: 32, h: 24 }, cr: { x: 96, w: 32, h: 24 }, b1: { x: 128, w: 16, h: 8 }, b2: { x: 144, w: 16, h: 8 } };
+  // The window around the face is drawn here at twice the size track.js works at. Under it goes a strip
+  // along the top of the camera picture (from 2% to 12% of its height, full width); the two ends of that
+  // strip are the background corners. One read-back fetches both.
+  var TW = Track.CW * 2, TH = Track.CH * 2, BGH = 18, BG_TOP = 0.02, BG_TALL = 0.10;
+  var BG_X0 = Math.round(0.02 * TW), BG_X1 = Math.round(0.16 * TW);     // a corner: from 2% to 16% of the width, at each end
   var canvas = document.createElement('canvas');
-  canvas.width = 160; canvas.height = 24;
+  canvas.width = TW; canvas.height = TH + BGH;
   var ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingEnabled = true;
   try { ctx.imageSmoothingQuality = 'high'; } catch (e) { /* older browsers */ }
@@ -72,7 +90,8 @@ window.TwinCamera = (function () {
     video.srcObject = stream;
     video.setAttribute('playsinline', ''); video.muted = true;
     await video.play();
-    running = true; geo = null; lastSeen = -1e9; speed = 0; lastPos = null; frameCount = 0;
+    running = true; geo = null; lastSeen = -1e9; lastDetectAt = -1e9; frameCount = 0; fpsLive = 0; lastFrameAt = 0;
+    tr = Track.create();
     schedule();
     return info();
   }
@@ -85,6 +104,23 @@ window.TwinCamera = (function () {
       fps_reported: s.frameRate ? Math.round(s.frameRate * 10) / 10 : null,
       facing: s.facingMode || ''
     };
+  }
+
+  // How the camera is set while scanning (exposure, white balance), where the browser tells. Saved with the
+  // scan so that a noisy scan can be traced to a camera working in low light. Nothing is changed here.
+  function cameraSettings() {
+    var out = {};
+    try {
+      var s = track && track.getSettings ? track.getSettings() : {}, c = track && track.getCapabilities ? track.getCapabilities() : {};
+      ['exposureMode', 'exposureTime', 'exposureCompensation', 'iso', 'whiteBalanceMode', 'colorTemperature', 'brightness', 'contrast', 'saturation', 'sharpness', 'focusMode', 'resizeMode'].forEach(function (k) {
+        if (s[k] != null && typeof s[k] !== 'object') out[k] = typeof s[k] === 'number' ? Math.round(s[k] * 100) / 100 : String(s[k]).slice(0, 24);
+      });
+      if (c.exposureMode && c.exposureMode.join) out.exposure_modes = c.exposureMode.join(' ').slice(0, 60);
+      if (c.whiteBalanceMode && c.whiteBalanceMode.join) out.white_balance_modes = c.whiteBalanceMode.join(' ').slice(0, 60);
+      if (c.frameRate && c.frameRate.max != null) out.frame_rate_max = Math.round(c.frameRate.max);
+      if (c.width && c.width.max != null && c.height && c.height.max != null) out.largest_picture = c.width.max + 'x' + c.height.max;
+    } catch (e) { /* not every browser tells */ }
+    return out;
   }
 
   function stop() {
@@ -110,7 +146,7 @@ window.TwinCamera = (function () {
   }
   function onFrame(now, meta) {
     if (!running) return;
-    handle(now, meta);
+    try { handle(now, meta); } catch (e) { /* one bad frame must not stop the scan */ }
     video.requestVideoFrameCallback(onFrame);
   }
 
@@ -122,30 +158,78 @@ window.TwinCamera = (function () {
     if (lastFrameAt) { var inst = 1000 / Math.max(1, tNow - lastFrameAt); fpsLive = fpsLive ? 0.9 * fpsLive + 0.1 * inst : inst; }
     lastFrameAt = tNow;
 
-    // 1. colours first, so they belong to exactly this frame
-    var g = geo || guideGeometry(W, H);
-    var faceOk = tracking === 'guide' ? true : (tNow - lastSeen < 700);
-    var rects = areaRects(g, W, H);
-    var s = sample(rects, W, H);
-    if (s) live = s;
+    // with no face finder, the face is taken to be where the on-screen oval is
+    if (tracking === 'guide' && !tr.hasFace()) tr.aim(guideGeometry(W, H));
 
-    if (recording && s) {
-      frames.push({
-        tm: meta && meta.mediaTime != null ? meta.mediaTime * 1000 : null,     // the stream's own clock
-        tc: meta && meta.captureTime != null ? meta.captureTime : null,       // when the camera captured it
-        tn: now,                                                              // when the browser showed it
-        pf: meta && meta.presentedFrames != null ? meta.presentedFrames : null,
-        fh: s.fh, cl: s.cl, cr: s.cr, bg: s.bg,
-        pos: [Math.round(g.ex * 10) / 10, Math.round(g.ey * 10) / 10, Math.round(g.d * 2.3 * 10) / 10],
-        ok: faceOk ? 1 : 0
-      });
+    // What else this frame has time for: finding the face (a few times a second) or the background (every
+    // frame on most devices), never both, so no frame has two slow steps. Finding the face takes 10 to 15 ms
+    // on most devices and far longer on a few, so it is done at most every 0.3 s and never for more than a
+    // tenth of the time. The tracker does not wait for it: it only needs the face finder to start and as a check.
+    var slot = frameCount % 6, detectEvery = clamp(detectCost * 10, 300, 2500);
+    var detectNow = !!detector && tNow - lastDetectAt >= detectEvery && (slot === 0 || tNow - lastDetectAt >= detectEvery + 250);
+    var bgWanted = !detectNow && (frameCount + 3) % bgEvery === 0;
+
+    // 1. the picture first, so the colours belong to exactly this frame
+    var w = tr.window(), c0 = performance.now(), c1 = c0, c2 = c0;
+    if (w) {
+      var data = null, bg = null;
+      try {
+        ctx.clearRect(0, 0, TW, TH);
+        // only the part of the window that lies inside the camera picture is drawn, at the place it belongs
+        // (browsers differ in what they do with a window that sticks out, so it is cut here)
+        var ax = Math.max(0, w.x), ay = Math.max(0, w.y), bx = Math.min(W, w.x + w.w), by = Math.min(H, w.y + w.h);
+        if (bx - ax >= 2 && by - ay >= 2) {
+          var zx = TW / w.w, zy = TH / w.h;
+          ctx.drawImage(video, ax, ay, bx - ax, by - ay, (ax - w.x) * zx, (ay - w.y) * zy, (bx - ax) * zx, (by - ay) * zy);
+        }
+        if (bgWanted) ctx.drawImage(video, 0, H * BG_TOP, W, H * BG_TALL, 0, TH, TW, BGH);
+        data = ctx.getImageData(0, 0, TW, bgWanted ? TH + BGH : TH).data;
+      } catch (e) { data = null; }
+      c1 = performance.now();
+      if (data) {
+        if (bgWanted) { bg = corners(data, TH); bgNow = bg; }
+        var n0 = recording ? tr.count() : -1;
+        tr.frame(tNow, data, TW, TH, 0, 0, 2, W, H, bg);
+        if (recording && tr.count() > n0 && n0 < clocks.cap) {
+          clocks.tc[n0] = meta && meta.captureTime != null ? meta.captureTime : NaN;      // when the camera captured it
+          clocks.tm[n0] = meta && meta.mediaTime != null ? meta.mediaTime * 1000 : NaN;    // the stream's own clock
+          clocks.tn[n0] = now;                                                           // when the browser showed it
+          clocks.pf[n0] = meta && meta.presentedFrames != null ? meta.presentedFrames : -1;
+          seenFlags[n0] = tracking === 'guide' || tNow - lastSeen < seenFor() ? 1 : 0;
+        }
+      }
+      c2 = performance.now();
+      if (recording) { cost.read += c1 - c0; cost.track += c2 - c1; cost.n++; if (bg) cost.bg++; if (c2 - c0 > cost.worst) cost.worst = c2 - c0; }
+      if (bgWanted) {
+        // a frame with the background should take well under the 33 ms between camera frames; where it does
+        // not, the background is read every 2nd or every 6th frame, so no camera frame is lost over it
+        bgCost = bgCost ? 0.9 * bgCost + 0.1 * (c2 - c0) : c2 - c0;
+        bgEvery = bgCost <= 20 ? 1 : (bgCost <= 26 ? 2 : 6);
+      }
+    } else if (!detectNow && slot === 3) {
+      // no face yet: the background alone, five times a second, for the light check
+      try {
+        ctx.drawImage(video, 0, H * BG_TOP, W, H * BG_TALL, 0, TH, TW, BGH);
+        bgNow = corners(ctx.getImageData(0, TH, TW, BGH).data, 0);
+      } catch (e2) { /* keep the last one */ }
     }
 
-    // 2. face finding, a few times a second (never more than a fifth of the time)
-    if (detector && tNow - lastDetectAt >= detectEvery) detect(tNow, W, H);
+    // 2. a few times a second: find the face
+    if (detectNow) detect(tNow, W, H);
 
     // 3. tell the page how things look, ten times a second
-    if (onStatus && tNow - lastStatusAt >= 100) { lastStatusAt = tNow; onStatus(status(W, H, tNow, rects)); }
+    if (onStatus && tNow - lastStatusAt >= 100) { lastStatusAt = tNow; onStatus(status(W, H, tNow)); }
+  }
+
+  // Average colour of the two ends of the background strip (the top corners of the camera picture).
+  // data: pixels read from the canvas; y0: the row where the strip starts in data.
+  function corners(data, y0) {
+    var r = 0, g = 0, b = 0, n = 0, x, y, p;
+    for (y = y0 + 1; y < y0 + BGH - 1; y++) {
+      for (x = BG_X0; x < BG_X1; x++) { p = (y * TW + x) * 4; r += data[p]; g += data[p + 1]; b += data[p + 2]; n++; }
+      for (x = TW - BG_X1; x < TW - BG_X0; x++) { p = (y * TW + x) * 4; r += data[p]; g += data[p + 1]; b += data[p + 2]; n++; }
+    }
+    return [r / n, g / n, b / n];
   }
 
   function detect(tNow, W, H) {
@@ -153,7 +237,6 @@ window.TwinCamera = (function () {
     try { res = detector.detectForVideo(video, tNow); detectFails = 0; }
     catch (e) { if (++detectFails >= 5) { detector = null; tracking = 'guide'; } }
     detectCost = 0.8 * detectCost + 0.2 * (performance.now() - t0);
-    detectEvery = clamp(detectCost * 5, 120, 800);
     lastDetectAt = tNow;
     if (!res || !res.detections || !res.detections.length) return;
     var best = null;
@@ -167,153 +250,147 @@ window.TwinCamera = (function () {
     if (x1 < x0) { var tx = x0, ty = y0; x0 = x1; y0 = y1; x1 = tx; y1 = ty; }
     var d = Math.hypot(x1 - x0, y1 - y0);
     if (d < 8) return;
-    var m = { ex: (x0 + x1) / 2, ey: (y0 + y1) / 2, d: d, ang: Math.atan2(y1 - y0, x1 - x0),
-              score: best.d.categories && best.d.categories[0] ? best.d.categories[0].score : 0 };
-    // movement, in face-widths a second
-    if (lastPos) {
-      var dt = Math.max(0.02, (tNow - lastPos.t) / 1000);
-      var v = Math.hypot(m.ex - lastPos.ex, m.ey - lastPos.ey, (m.d - lastPos.d) * 2.3) / (m.d * 2.3) / dt;
-      speed = 0.6 * speed + 0.4 * v;
-    }
-    lastPos = { ex: m.ex, ey: m.ey, d: m.d, t: tNow };
-    // smooth the geometry so the colour patches glide instead of jumping (time constant a quarter of a second)
-    if (!geo || tNow - lastSeen > 1500) geo = m;
+    var m = { ex: (x0 + x1) / 2, ey: (y0 + y1) / 2, d: d };
+    tilt = Math.abs(Math.atan2(y1 - y0, x1 - x0)) * 180 / Math.PI;
+    lastScore = best.d.categories && best.d.categories[0] ? best.d.categories[0].score : 0;
+    // smoothed, because single finds wobble by a pixel or so (0.4 s)
+    if (!geo || tNow - lastSeen > 1500) geo = { ex: m.ex, ey: m.ey, d: m.d, t: tNow };
     else {
-      var a = 1 - Math.exp(-(tNow - geo.t) / 250);
-      geo.ex += a * (m.ex - geo.ex); geo.ey += a * (m.ey - geo.ey); geo.d += a * (m.d - geo.d); geo.ang += a * (m.ang - geo.ang);
-      geo.score = m.score;
+      var a = 1 - Math.exp(-(tNow - geo.t) / 400);
+      geo.ex += a * (m.ex - geo.ex); geo.ey += a * (m.ey - geo.ey); geo.d += a * (m.d - geo.d); geo.t = tNow;
     }
-    geo.t = tNow; lastSeen = tNow;
+    lastSeen = tNow;
+    tr.aim(geo);
+    // if the tracker has ended up on something that is not where the face finder sees the face, start it again
+    var lv = tr.live();
+    if (tr.hasFace() && lv.d && Math.hypot(lv.x - geo.ex, lv.y - geo.ey) > 0.6 * geo.d) { tr.reset(); tr.aim(geo); }
   }
 
   // With no detector, assume the face fills the on-screen oval.
   function guideGeometry(W, H) {
     var side = Math.min(W, H);
-    return { ex: W / 2, ey: H * 0.43, d: side * 0.25, ang: 0, score: 0, t: 0 };
+    return { ex: W / 2, ey: H * 0.45, d: side * 0.24 };
   }
 
-  /*
-   * Skin areas, measured from the eyes (d = distance between the eyes):
-   *   forehead: centred 0.82 d above the eye line, 1.10 d wide, 0.42 d tall  (between eyebrows and hairline)
-   *   cheeks:   centred 0.66 d to each side and 0.70 d below the eye line, 0.50 d wide, 0.40 d tall
-   *             (below glasses, beside the nose, above the beard line)
-   * Background: the two top corners of the picture.
-   */
-  function areaRects(g, W, H) {
-    var ux = Math.cos(g.ang), uy = Math.sin(g.ang);          // along the eye line
-    var dxn = -uy, dyn = ux;                                  // towards the chin
-    function rect(cx, cy, w, h) {
-      var x = clamp(cx - w / 2, 0, W - 2), y = clamp(cy - h / 2, 0, H - 2);
-      return { x: x, y: y, w: clamp(w, 2, W - x), h: clamp(h, 2, H - y) };
-    }
-    var d = g.d;
-    return {
-      fh: rect(g.ex - 0.82 * d * dxn, g.ey - 0.82 * d * dyn, 1.10 * d, 0.42 * d),
-      cl: rect(g.ex - 0.66 * d * ux + 0.70 * d * dxn, g.ey - 0.66 * d * uy + 0.70 * d * dyn, 0.50 * d, 0.40 * d),
-      cr: rect(g.ex + 0.66 * d * ux + 0.70 * d * dxn, g.ey + 0.66 * d * uy + 0.70 * d * dyn, 0.50 * d, 0.40 * d),
-      b1: { x: W * 0.02, y: H * 0.02, w: W * 0.14, h: H * 0.10 },
-      b2: { x: W * 0.84, y: H * 0.02, w: W * 0.14, h: H * 0.10 }
-    };
-  }
-
-  function sample(rects, W, H) {
-    try {
-      Object.keys(TILE).forEach(function (k) {
-        var r = rects[k], t = TILE[k];
-        ctx.drawImage(video, r.x, r.y, r.w, r.h, t.x, 0, t.w, t.h);
-      });
-      var data = ctx.getImageData(0, 0, 160, 24).data, out = {};
-      Object.keys(TILE).forEach(function (k) {
-        var t = TILE[k], sr = 0, sg = 0, sb = 0, n = t.w * t.h;
-        for (var y = 0; y < t.h; y++) {
-          var p = (y * 160 + t.x) * 4;
-          for (var x = 0; x < t.w; x++, p += 4) { sr += data[p]; sg += data[p + 1]; sb += data[p + 2]; }
-        }
-        out[k] = [sr / n, sg / n, sb / n];
-      });
-      return {
-        fh: round3(out.fh), cl: round3(out.cl), cr: round3(out.cr),
-        bg: round3([(out.b1[0] + out.b2[0]) / 2, (out.b1[1] + out.b2[1]) / 2, (out.b1[2] + out.b2[2]) / 2])
-      };
-    } catch (e) { return null; }
-  }
-  function round3(a) { return [Math.round(a[0] * 1000) / 1000, Math.round(a[1] * 1000) / 1000, Math.round(a[2] * 1000) / 1000]; }
   function luma(c) { return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; }
+  // how long after the last find the face still counts as seen: two rounds of the face finder, at least 1 s
+  function seenFor() { return Math.max(1000, 2 * clamp(detectCost * 10, 300, 2500) + 400); }
 
   // ---------------------------------------------------------------- what the page shows while positioning
-  function status(W, H, tNow, rects) {
-    var side = Math.min(W, H), g = geo;
-    var faceFound = tracking === 'guide' ? true : (g && tNow - lastSeen < 700);
-    var faceL = (luma(live.fh) + luma(live.cl) + luma(live.cr)) / 3, bgL = luma(live.bg);
+  function status(W, H, tNow) {
+    var side = Math.min(W, H), lv = tr.live(), has = tr.hasFace();
+    var faceFound = tracking === 'guide' ? has : (has && tNow - lastSeen < seenFor());
+    var w = tr.window();
+    var faceL = lv.brightness || 0, bgL = luma(bgNow);
     var st = {
       tracking: tracking, face: !!faceFound, fps: Math.round(fpsLive),
-      size: g ? g.d / side : 0, offX: g ? g.ex / W - 0.5 : 0, posY: g ? g.ey / H : 0.43,
-      tilt: g ? Math.abs(g.ang) * 180 / Math.PI : 0, speed: speed,
+      size: has && lv.d ? lv.d / side : 0, offX: has ? lv.x / W - 0.5 : 0, posY: has ? lv.y / H : 0.45,
+      tilt: tilt, speed: lv.speed || 0,
       face_brightness: Math.round(faceL), background_brightness: Math.round(bgL),
-      rects: rects, geo: g, width: W, height: H
+      width: W, height: H
     };
+    // the window around the face must fit inside the camera picture: that decides "closer", "back" and "centre"
+    var out = 0, tooBig = false;
+    if (w) {
+      tooBig = w.w > 0.99 * W || w.h > 0.99 * H;
+      out = Math.max(-w.x / w.w, -w.y / w.h, (w.x + w.w - W) / w.w, (w.y + w.h - H) / w.h);
+    }
     // one plain instruction at a time, most important first
     if (tracking === 'loading') st.hint = 'wait';
     else if (!st.face) st.hint = 'no_face';
-    else if (tracking === 'detector' && st.size < 0.13) st.hint = 'closer';
-    else if (tracking === 'detector' && st.size > 0.42) st.hint = 'farther';
-    else if (tracking === 'detector' && (Math.abs(st.offX) > 0.2 || st.posY < 0.2 || st.posY > 0.62)) st.hint = 'centre';
+    else if (tracking === 'detector' && st.size < 0.15) st.hint = 'closer';
+    else if (tracking === 'detector' && (tooBig || st.size > 0.30)) st.hint = 'farther';
+    else if (tracking === 'detector' && out > 0.04) st.hint = 'centre';
     else if (tracking === 'detector' && st.tilt > 14) st.hint = 'straight';
     else if (faceL < 55) st.hint = 'dark';
     else if (bgL > 1.7 * faceL && faceL < 100) st.hint = 'backlit';
     else if (faceL > 235) st.hint = 'bright';
-    else if (tracking === 'detector' && st.speed > 0.2) st.hint = 'still';
+    else if (st.speed > 0.2) st.hint = 'still';
     else st.hint = 'ok';
     st.light = faceL < 70 ? 'Dim' : (bgL > 1.7 * faceL && faceL < 100) ? 'Backlit' : faceL > 225 ? 'Very bright' : 'Good';
     return st;
   }
 
   // ---------------------------------------------------------------- recording
-  function beginRecording() { frames = []; recording = true; }
+  function beginRecording(seconds) {
+    var cap = Math.ceil(((seconds || 60) + 15) * 62);
+    clocks = { cap: cap, tc: new Float64Array(cap), tm: new Float64Array(cap), tn: new Float64Array(cap), pf: new Float64Array(cap) };
+    seenFlags = new Uint8Array(cap);
+    cost = { read: 0, track: 0, n: 0, bg: 0, worst: 0 };
+    tr.begin(seconds || 60);
+    recording = true;
+  }
 
-  function median(a) { var b = a.slice().sort(function (x, y) { return x - y; }); var h = b.length >> 1; return b.length % 2 ? b[h] : (b[h - 1] + b[h]) / 2; }
+  function median(a) { var b = Array.prototype.slice.call(a).sort(function (x, y) { return x - y; }); var h = b.length >> 1; return b.length % 2 ? b[h] : (b[h - 1] + b[h]) / 2; }
 
-  // Which clock to trust for frame times: the camera's capture time if the browser gives it,
-  // else the stream's own clock, else the time the browser showed the frame.
-  function pickClock(fr) {
+  // Which clock to trust for frame times: the camera's capture time if the browser gives it for (nearly) every
+  // frame, else the stream's own clock, else the time the browser showed the frame.
+  function pickClock(n) {
     var order = [['tc', 'camera capture time'], ['tm', 'stream time'], ['tn', 'display time']];
     for (var i = 0; i < order.length; i++) {
-      var k = order[i][0], okAll = true, gaps = [];
-      for (var j = 0; j < fr.length; j++) {
-        if (fr[j][k] == null) { okAll = false; break; }
-        if (j > 0) { var gp = fr[j][k] - fr[j - 1][k]; if (gp <= 0) { okAll = false; break; } gaps.push(gp); }
+      var a = clocks[order[i][0]], gaps = [], good = 0, last = NaN;
+      for (var j = 0; j < n; j++) {
+        if (!(a[j] === a[j])) continue;                       // not given for this frame
+        if (last === last && a[j] > last) gaps.push(a[j] - last);
+        if (!(last === last) || a[j] > last) { last = a[j]; good++; }
       }
-      if (!okAll || gaps.length < 30) continue;
+      if (good < 0.97 * n || gaps.length < 30) continue;
       var med = median(gaps);
       if (med < 8 || med > 160) continue;
-      return { key: k, name: order[i][1] };
+      return { key: order[i][0], name: order[i][1] };
     }
     return { key: 'tn', name: 'display time' };
   }
 
   function endRecording() {
     recording = false;
-    var fr = frames; frames = [];
-    if (fr.length < 30) return { t: [], rois: { fh: [], cl: [], cr: [] }, bg: [], pos: [], ok: [], meta: { frames: fr.length } };
-    // drop exact repeats of the display clock, then choose the clock
-    var clock = pickClock(fr), t0 = fr[0][clock.key];
-    var scan = { t: [], rois: { fh: [], cl: [], cr: [] }, bg: [], pos: [], ok: [] };
-    var lastT = -1, missed = 0;
-    for (var i = 0; i < fr.length; i++) {
-      var tt = fr[i][clock.key] - t0;
-      if (tt <= lastT) continue;
-      lastT = tt;
-      scan.t.push(Math.round(tt * 100) / 100);
-      scan.rois.fh.push(fr[i].fh); scan.rois.cl.push(fr[i].cl); scan.rois.cr.push(fr[i].cr);
-      scan.bg.push(fr[i].bg); scan.pos.push(fr[i].pos); scan.ok.push(fr[i].ok);
-      if (i > 0 && fr[i].pf != null && fr[i - 1].pf != null) missed += Math.max(0, fr[i].pf - fr[i - 1].pf - 1);
+    var rec = tr.end(), inf = info(), settings = cameraSettings();
+    var empty = { t: [], bg: [], pos: [], ok: [], cells: null, meta: { frames: rec ? rec.frames : 0 } };
+    if (!rec || rec.frames < 30) return empty;
+    var n = rec.frames, NC = rec.cell_count, clock = pickClock(n), src = clocks[clock.key];
+    // keep the frames whose time moves forward on the chosen clock (a frame shown twice is dropped)
+    var keep = [], lastT = -Infinity, missed = 0, lastPf = -1;
+    for (var i = 0; i < n; i++) {
+      var tt = src[i];
+      if (!(tt === tt) || tt <= lastT) continue;
+      lastT = tt; keep.push(i);
+      if (clocks.pf[i] >= 0 && lastPf >= 0) missed += Math.max(0, clocks.pf[i] - lastPf - 1);
+      if (clocks.pf[i] >= 0) lastPf = clocks.pf[i];
     }
-    var inf = info();
+    var m = keep.length;
+    if (m < 30) return empty;
+    var t0 = src[keep[0]], scan = { t: new Array(m), bg: new Array(m), pos: new Array(m), ok: new Array(m) };
+    var cells = new Float32Array(m * NC * 3), cellOk = new Uint8Array(m * NC), q, f;
+    // The background: frames on which it was not read (the face finder ran instead, or the device is slow)
+    // get the value on the straight line between the readings before and after.
+    var bgAt = [], bgVal = [], j = 0;
+    for (q = 0; q < m; q++) { f = keep[q]; if (rec.bgSeen[f]) { bgAt.push(src[f]); bgVal.push([rec.bg[f * 3], rec.bg[f * 3 + 1], rec.bg[f * 3 + 2]]); } }
+    for (q = 0; q < m; q++) {
+      f = keep[q];
+      scan.t[q] = Math.round((src[f] - t0) * 100) / 100;
+      if (!bgAt.length) scan.bg[q] = [0, 0, 0];
+      else {
+        while (j + 1 < bgAt.length && bgAt[j + 1] <= src[f]) j++;
+        var b0 = bgVal[j], b1 = j + 1 < bgAt.length ? bgVal[j + 1] : b0;
+        var u = j + 1 < bgAt.length && src[f] > bgAt[j] ? (src[f] - bgAt[j]) / (bgAt[j + 1] - bgAt[j]) : 0;
+        scan.bg[q] = [Math.round((b0[0] + u * (b1[0] - b0[0])) * 100) / 100, Math.round((b0[1] + u * (b1[1] - b0[1])) * 100) / 100, Math.round((b0[2] + u * (b1[2] - b0[2])) * 100) / 100];
+      }
+      scan.pos[q] = [Math.round(rec.pos[f * 3] * 100) / 100, Math.round(rec.pos[f * 3 + 1] * 100) / 100, Math.round(rec.pos[f * 3 + 2] * 100) / 100];
+      scan.ok[q] = rec.ok[f] && seenFlags[f] ? 1 : 0;
+      cells.set(rec.cells.subarray(f * NC * 3, (f + 1) * NC * 3), q * NC * 3);
+      cellOk.set(rec.cellOk.subarray(f * NC, (f + 1) * NC), q * NC);
+    }
+    scan.cells = { count: NC, data: cells, ok: cellOk, layout: rec.layout };
     scan.meta = {
-      frames: scan.t.length, frame_clock: clock.name, frames_missed_by_page: missed,
+      frames: m, frame_clock: clock.name, frames_missed_by_page: missed,
       tracking: tracking === 'detector' ? 'Face detector' : 'On-screen guide',
       camera_label: inf.label, width: inf.width, height: inf.height, fps_reported: inf.fps_reported,
-      track_face_ms: Math.round(detectCost)
+      track_face_ms: Math.round(detectCost),
+      read_ms: cost.n ? Math.round(cost.read / cost.n * 10) / 10 : null,          // drawing and reading the face window, average per frame
+      track_ms: cost.n ? Math.round(cost.track / cost.n * 10) / 10 : null,        // following the face and reading the cells, average per frame
+      slowest_frame_ms: Math.round(cost.worst), tracker_restarts: rec.restarts, capture: 'cells-1',
+      background_frames: cost.bg,                                                 // frames on which the background was read as well
+      camera_settings: settings
     };
     return scan;
   }
@@ -324,7 +401,7 @@ window.TwinCamera = (function () {
     setStatusListener: function (fn) { onStatus = fn; },
     trackingMode: function () { return tracking; },
     useGuide: function () { forceGuide = true; detector = null; tracking = 'guide'; },
-    liveColours: function () { return live; },
-    _areaRects: areaRects, _guideGeometry: guideGeometry
+    liveColours: function () { var c = tr ? tr.live().colour : [0, 0, 0]; return { fh: c }; },
+    _guideGeometry: guideGeometry
   };
 })();

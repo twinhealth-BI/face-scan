@@ -114,7 +114,7 @@ window.TwinReport = (function () {
 
     var vitals = [
       banded('Heart rate', 'Number of heartbeats a minute at rest.', hr, 'bpm', BANDS.heart_rate, '60 to 100 bpm', { missing: clearer }),
-      banded('Breathing rate', 'Number of breaths a minute.', br, 'breaths/min', BANDS.breathing, '12 to 20 a minute', { missing: clearer }),
+      banded('Breathing rate', 'Number of breaths a minute.', br, 'breaths/min', BANDS.breathing, '12 to 20 a minute', { missing: 'Not shown yet. This reading is still being checked on real scans.' }),
       bp,
       banded('Oxygen level', 'How much oxygen the blood is carrying (SpO2).', has(person.spo2) ? person.spo2 : null, '%', BANDS.spo2, '95% to 100%',
         { source: 'From a pulse oximeter', missing: 'Not measured by the scan. Add a reading from a pulse oximeter.' })
@@ -158,7 +158,7 @@ window.TwinReport = (function () {
     ];
 
     var sections = [
-      { id: 'vitals', title: 'Key vitals', note: 'Heart rate and breathing rate are read by the scan.', rows: vitals },
+      { id: 'vitals', title: 'Key vitals', note: 'Heart rate is read by the scan.', rows: vitals },
       { id: 'heart', title: 'Heart', note: 'Variation readings come from the scan. The others are worked out from your heart rate and age.', rows: cardio },
       { id: 'stress', title: 'Stress', note: 'Read from the pattern of your heartbeats during the scan.', rows: stress },
       { id: 'body', title: 'Body', note: 'Worked out from the height, weight, waist, age and sex you entered.', rows: bodyRows }

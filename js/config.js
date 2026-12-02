@@ -11,7 +11,7 @@
  *                    so a scan travels as several deliveries: the record first, then the signal in pieces.
  */
 window.TWIN_CONFIG = {
-  PAGE_VERSION: 'twin-face-scan-1.1',
+  PAGE_VERSION: 'twin-face-scan-2.0',
   SCAN_SECONDS: 60,
 
   FORM_ACTION: 'https://docs.google.com/forms/d/e/1FAIpQLSfCImh_FMLhWmSl3ZcliU76JvAjFCnthQINvVoziipgSVl98A/formResponse',

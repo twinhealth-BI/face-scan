@@ -64,10 +64,10 @@ var SECTIONS = [
     ['consent', 'Consent given', 'text', 'Yes. The scan cannot start without the consent tick.']
   ]],
   ['Measured by the scan', [
-    ['heart_rate', 'Heart rate (bpm)', 'int', 'Beats a minute over the whole scan, read from the colour of the forehead and cheeks.'],
+    ['heart_rate', 'Heart rate (bpm)', 'int', 'Beats a minute over the whole scan, read from the colour of the skin of the forehead, cheeks and chin.'],
     ['heart_rate_start', 'Heart rate, first 10 s (bpm)', 'int', 'Heart rate at the start of the scan. Shows whether the rate drifted during the scan.'],
     ['heart_rate_end', 'Heart rate, last 10 s (bpm)', 'int', 'Heart rate at the end of the scan.'],
-    ['breathing_rate', 'Breathing rate (breaths/min)', 'int', 'From the slight rise and fall of the head with each breath. Filled only when another sign (heartbeat gaps or face brightness) agrees within 2.5 breaths a minute, or the head rhythm is very clear on its own.'],
+    ['breathing_rate', 'Breathing rate (breaths/min)', 'int', 'Empty since page version 2.0: the reading is held back until it has been checked on real scans. The rate the engine worked out is kept in the details of the scan (Raw data tab, breathing, candidate).'],
     ['sdnn', 'SDNN (ms)', 'num1', 'Spread of the gaps between heartbeats, after taking off what camera noise adds. Filled only when its expected error is 4 ms or less.'],
     ['rmssd', 'RMSSD (ms)', 'num1', 'Typical change from one heartbeat gap to the next, after taking off what camera noise adds. Filled only when its expected error is 3 ms or less, which needs a very clean signal.'],
     ['pnn50', 'pNN50 (%)', 'num1', 'Share of neighbouring heartbeat gaps that differ by more than 50 ms. Filled together with RMSSD.'],
@@ -116,16 +116,16 @@ var SECTIONS = [
     ['tracking', 'Face tracking', 'text', '"detector" when the face was found in the picture, "guide" when the oval on screen was used.']
   ]],
   ['Conditions and signal quality', [
-    ['light_check', 'Light check', 'text', 'What the light looked like for most of the scan: ok, dark, backlit or bright.'],
-    ['face_brightness', 'Face brightness (0-255)', 'int', 'Average brightness of the skin areas.'],
+    ['light_check', 'Light check', 'text', 'What the light looked like for most of the scan: Good, Dim, Backlit or Very bright.'],
+    ['face_brightness', 'Face brightness (0-255)', 'int', 'Average brightness of the skin of the cheeks.'],
     ['background_brightness', 'Background brightness (0-255)', 'int', 'Average brightness of the top corners of the picture.'],
     ['skin_tone_group', 'Skin tone group (camera estimate)', 'text', 'From the average skin colour seen by the camera. Light and exposure shift it, so use it for groups only.'],
     ['movement_pct', 'Scan with movement (%)', 'int', 'Share of the scan set aside because the head moved.'],
     ['usable_pct', 'Scan usable (%)', 'int', 'Share of the scan that was used for the readings.'],
-    ['strength_db', 'Pulse strength (dB)', 'num1', 'How far the pulse stands above the noise. 6.5 or more is needed for High quality.'],
-    ['margin', 'Margin over next-best rate', 'num2', 'How clearly the chosen heart rate beats the next candidate. Higher is safer.'],
-    ['readings_agree', 'Readings agreeing (of 3)', 'int', 'How many of the three ways of reading the pulse give the same rate.'],
-    ['areas_agree', 'Skin areas agreeing', 'int', 'How many of the skin areas (forehead, two cheeks) give the same rate.'],
+    ['strength_db', 'Pulse strength (dB)', 'num1', 'How far the pulse stands above the noise in a 20-second stretch of the scan. Recorded only: it does not decide the signal quality.'],
+    ['margin', 'Margin over next-best rate', 'num2', 'How clearly the chosen heart rate beats the next candidate. 1.3 or more is needed for a reading (Medium), 1.6 or more for High.'],
+    ['readings_agree', 'Readings agreeing (of 3)', 'int', 'How many of the three ways of reading the pulse give the same rate. At least 2 are needed for a reading.'],
+    ['areas_agree', 'Skin areas agreeing', 'int', 'How many of the three separate sets of skin give the same rate. At least 2 are needed for a reading.'],
     ['beat_gap_bpm', 'Counted beats vs followed rate (bpm)', 'num1', 'Rate from counting single beats minus the followed rate. Near zero when the beats are clean.'],
     ['beat_timing_error_ms', 'Beat timing error (ms)', 'num1', 'Typical error in timing one heartbeat, worked out from how far the pulse stands above the noise next to it. SDNN needs roughly 16 ms or less, RMSSD roughly 7 ms or less.'],
     ['start_epoch_ms', 'Scan start (epoch ms)', 'int', 'Scan start as milliseconds since 1970-01-01 UTC, for joining with device files.'],
@@ -165,7 +165,7 @@ function letter_(n) { var s = ''; while (n > 0) { var m = (n - 1) % 26; s = Stri
  *   D  the piece of colour signal (signal deliveries only)
  *   E  not used
  * and one column filled by this script:
- *   F  what happened ("Scans row 12", "Already in Scans", "Signal piece 2 of 3 for TFS-...", or "Not added: reason")
+ *   F  what happened ("Scans row 12", "Already in Scans", "Signal piece 2 of 3 for TFS-...", "Cells piece 4 of 13 for TFS-...", or "Not added: reason")
  */
 var RAW_RECORD = 2, RAW_RESULT = 6;
 
@@ -190,7 +190,7 @@ function handle_(recordText) {
   try {
     var data = JSON.parse(String(recordText));
     if (data && data.app === APP && data.kind === 'signal') {
-      return 'Signal piece ' + Number(data.part) + ' of ' + Number(data.parts) + ' for ' + String(data.scan_id).slice(0, 40);
+      return (data.what === 'cells' ? 'Cells piece ' : 'Signal piece ') + Number(data.part) + ' of ' + Number(data.parts) + ' for ' + String(data.scan_id).slice(0, 40);
     }
     return addScan_(data);
   } catch (err) {
@@ -295,12 +295,16 @@ var RAW_HEADERS = ['Timestamp', 'record', 'details', 'signal1', 'signal2', 'Resu
 var RAW_NOTES = [
   'When the form received the delivery. One scan arrives as several deliveries: the scan record first, then the colour signal in pieces.',
   'What the delivery is, as JSON. For a scan record (kind "scan"): every value of the Scans row, by key. ' +
-    'For a piece of signal (kind "signal"): the Scan ID it belongs to, its number (part) and how many pieces there are (parts).',
+    'For a piece of signal (kind "signal"): the Scan ID it belongs to, its number (part) and how many pieces there are (parts). ' +
+    'Pieces marked "what":"cells" hold the colour of every cell (sent only when the link has &diag) and are numbered on their own.',
   'Scan record only. What the pulse reading code reported for this scan, as JSON: quality numbers, heart-rate track and beat times.',
   'Signal deliveries only. One piece of the colour signal. Join the pieces of one Scan ID in order of their number to get the whole signal. ' +
-    'It starts with "v1;frames=N;step=K;" and then holds, for every frame, 32 bytes written as URL-safe base64: ' +
-    'time since the previous frame in tenths of a millisecond (2 bytes), then red, green, blue of the forehead, cheek 1, cheek 2 and the background ' +
-    '(each value times 256, 2 bytes each), then face x, face y and face width in pixels times 16 (2 bytes each).',
+    'It starts with "v2;frames=N;step=K;" and then holds, for every frame, 32 bytes written as URL-safe base64: ' +
+    'time since the previous frame in tenths of a millisecond (2 bytes), then red, green, blue of skin set 1, skin set 2, skin set 3 and the background ' +
+    '(each value times 256, 2 bytes each), then face x, face y and face width in pixels times 16 (2 bytes each). ' +
+    '("v1", page version 1: forehead, cheek 1, cheek 2 in place of the three sets.) ' +
+    'A cells signal starts with "c1;cells=36;frames=N;" and holds, for every frame, red, green, blue of each of the 36 cells ' +
+    '(each value times 256, 2 bytes each) and then 5 bytes with one bit per cell (1 = the cell was fully inside the picture).',
   'Not used.',
   'Written by the script: the Scans row the record went to, which piece of signal this is, or why a record was not added.'
 ];

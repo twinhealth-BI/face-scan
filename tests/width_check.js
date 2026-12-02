@@ -19,8 +19,14 @@ const probe = () => {
   document.querySelectorAll('body *').forEach(el => {
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden') return;
-    const r = el.getBoundingClientRect();
-    if (!r.width || !r.height) return;
+    const box = el.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    // only the part that can be seen counts: a box that cuts off its contents (the camera stage, which
+    // shows the video a little enlarged) hides whatever lies outside it
+    const r = { left: box.left, right: box.right };
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      if (getComputedStyle(a).overflowX !== 'visible') { const ar = a.getBoundingClientRect(); r.left = Math.max(r.left, ar.left); r.right = Math.min(r.right, ar.right); }
+    }
     if (r.right > vw + 0.5 || r.left < -0.5) over.push((el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.className && el.className.baseVal === undefined ? '.' + String(el.className).trim().split(/\s+/).join('.') : '')) + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
   });
   return { vw, scroll: document.documentElement.scrollWidth, over: over.slice(0, 6) };

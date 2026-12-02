@@ -7,7 +7,9 @@
 <meta name="theme-color" content="#F6F3F9">
 <title>Twin Face Scan</title>
 <link rel="icon" type="image/png" href="img/twin-mark.png">
-<link rel="stylesheet" href="css/style.css">
+<!-- ?v= is the page version (js/config.js). Change it with every release, so a browser that has
+     been here before never mixes old and new files. -->
+<link rel="stylesheet" href="css/style.css?v=2.0">
 <script>
   // A few sentences name the device ("hold the phone", "tilt the screen"). Phone wording is the
   // default. Computer wording is used only when both signs agree: the browser does not call itself
@@ -42,7 +44,7 @@
       </svg>
       <div>
         <h1 id="h-details">Face scan</h1>
-        <p class="lead">Look at your <span class="for-phone">phone</span><span class="for-computer">camera</span> for one minute. The scan reads your heart rate and breathing from your face and shows your results straight away.</p>
+        <p class="lead">Look at your <span class="for-phone">phone</span><span class="for-computer">camera</span> for one minute. The scan reads your heart rate from your face and shows your results straight away.</p>
       </div>
     </div>
     <p class="privacy">Your video stays on this <span class="for-phone">phone</span><span class="for-computer">computer</span>. Only the readings are saved.</p>
@@ -171,7 +173,7 @@
       <!-- the third tip is worded for a phone or for a computer; the stylesheet shows the one that fits -->
       <li><svg class="for-phone" viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="2.5" width="9" height="19" rx="2"/><path d="M11 18.5h2"/></svg><svg class="for-computer" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="5" width="15" height="10.5" rx="1.5"/><path d="M2.5 19h19M12 7.6h.01"/></svg>
         <div><h3><span class="for-phone">Hold the phone at eye level</span><span class="for-computer">Keep the camera at eye level</span></h3>
-          <p><span class="for-phone">Rest your elbows on a table, keep still and breathe normally.</span><span class="for-computer">Tilt the screen so the camera faces you straight on. Keep still and breathe normally.</span></p></div></li>
+          <p><span class="for-phone">Rest your elbows on a table, or prop the phone against something. Keep still and breathe normally.</span><span class="for-computer">Tilt the screen so the camera faces you straight on. Keep still and breathe normally.</span></p></div></li>
     </ul>
     <button type="button" class="btn btn-primary" id="b-open">Open camera</button>
     <p class="help center">Your browser will ask to use the camera. <span class="for-phone">Tap</span><span class="for-computer">Click</span> Allow.</p>
@@ -221,6 +223,9 @@
       </div>
       <p class="saved" id="saved" role="status"></p>
     </div>
+
+    <!-- only with ?diag in the link: facts about the scan for whoever is testing -->
+    <div id="diag" class="diag" hidden></div>
   </section>
 
   <footer class="foot">
@@ -228,12 +233,13 @@
   </footer>
 </main>
 
-<script src="js/config.js"></script>
-<script src="js/engine.js"></script>
-<script src="js/calc.js"></script>
-<script src="js/camera.js"></script>
-<script src="js/store.js"></script>
-<script src="js/report.js"></script>
-<script src="js/app.js"></script>
+<script src="js/config.js?v=2.0"></script>
+<script src="js/engine.js?v=2.0"></script>
+<script src="js/calc.js?v=2.0"></script>
+<script src="js/track.js?v=2.0"></script>
+<script src="js/camera.js?v=2.0"></script>
+<script src="js/store.js?v=2.0"></script>
+<script src="js/report.js?v=2.0"></script>
+<script src="js/app.js?v=2.0"></script>
 </body>
 </html>
