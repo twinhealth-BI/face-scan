@@ -96,7 +96,7 @@ without a shift (see Made-up scans with a weak pulse).
 | Reading | Where it comes from |
 |---|---|
 | Heart rate | Measured by the scan (colour of the skin of the forehead, cheeks and chin) |
-| Breathing rate | Read by the scan from the small movement of the face with each breath, and counted. Marked "Estimate" until it has been checked against counted breaths |
+| Breathing rate | Read by the scan from the small movement of the face with each breath, and counted. Marked "Estimate" until it has been checked against counted breaths. When the scan cannot count the breaths: the usual value for the person's age, sex and heart rate, also marked "Estimate" (see Estimates by formula) |
 | SDNN, stress index | Measured by the scan when single heartbeats can be timed closely enough. Otherwise the usual value for the person's age, sex and heart rate, marked "Estimate" (see Estimates by formula) |
 | RMSSD, pNN50 | The same; measured only on a very clean signal |
 | Max, target and reserve heart rate, heart utilisation, VO2 max | Worked out from heart rate and age |
@@ -115,8 +115,9 @@ Every formula is written out in words in `js/calc.js`, and the ranges behind the
 Blood pressure, mean arterial pressure, cardiac output, stroke volume and oxygen level are not
 measured by the scan. They are worked out by formula so the report is complete, and they are marked
 as estimates. A reading typed in from a BP monitor or pulse oximeter always takes their place.
-SDNN, RMSSD, pNN50 and the stress index are measured when the scan allows it; when it does not, the
-usual value for the person is shown, also marked as an estimate.
+SDNN, RMSSD, pNN50 and the stress index are measured when the scan allows it, and the breathing rate
+is counted when the scan shows it; when it does not, the usual value for the person is shown, also
+marked as an estimate.
 `SHOW_ESTIMATES: false` in `js/config.js` hides all of them, and the breathing rate estimate.
 
 **Blood pressure, stroke volume, cardiac output** (`js/calc.js`, `circulation`). From the heart rate
@@ -229,8 +230,8 @@ What that means:
 - Where the breathing cannot be seen, about 2 scans in 1,000 still get a rate. The weak spot is a
   head or hand that sways at one steady pace of its own: that looks like breathing.
 - About half of the people breathing as usual get a rate. How many really do depends on how far the
-  face moves with a breath, which is known from two real scans of one person only. The others see
-  "No steady breathing rhythm was seen in this scan".
+  face moves with a breath, which is known from two real scans of one person only. The others get
+  the usual value for their age, sex and heart rate (next part).
 - Breathing slower than 9.5 a minute is not read.
 - Real scans (2026-12-02, one person): on the phone 22 a minute, from the face size alone (17 times
   above its drift); on the laptop 21, from the face size (30 times) and the brightness (14 times).
@@ -245,6 +246,38 @@ What that means:
   minute on the real phone scan that was not the breathing.)
 
 It stays marked as an estimate until real scans have been checked against counted breaths.
+
+**Breathing rate when the scan cannot count it** (`js/calc.js`, `typicalBreathing`). The card then
+shows the usual value for the person, with the words "Estimate: the usual value for your age, sex and
+heart rate. Your breaths could not be counted in this scan."
+
+| Value | How it is worked out |
+|---|---|
+| Usual breathing rate (breaths a minute) | middle value for the age group and sex + 0.1 × (heart rate − usual heart rate), kept between 12 and 20, rounded to a whole breath |
+| Middle value for the age group and sex | Men: 15.4 (39 to 48 years), 15.2 (49 to 58), 15.7 (59 to 68), 16.3 (69 to 78), 16.9 (79 to 88). Women: 15.8, 15.3, 15.9, 16.1, 17.1. Under 39 the value of the youngest group, above 88 that of the oldest |
+| Usual heart rate (beats a minute) | 64 for men, 66 for women |
+
+Source: [Rückert-Eheberg and others 2025](https://doi.org/10.1371/journal.pone.0318502), PLOS ONE,
+KORA-FF4 study: breathing rate worked out from a 5-minute resting ECG in 2,224 adults aged 39 to 88 in
+southern Germany. The middle values and the usual heart rates are the paper's. The 0.1 is not printed
+in the paper; it is worked out from its figures (heart rate and breathing rate rose and fell together
+with a rank correlation of 0.368; the middle half of the breathing rates was 3.16 wide, the middle
+half of the heart rates 11.4 for women and 13.4 for men), which for bell-shaped spreads comes to 0.094
+to 0.098 breaths for each beat. The figures were copied from the paper's Table 1 and text; check them
+against the paper before using them elsewhere.
+
+What this estimate can and cannot tell (`node tests/test_calc.js` checks the arithmetic):
+
+- It says what is usual. People of the same age, sex and heart rate still differ by about 2 breaths a
+  minute either way (2.2; without the heart rate 2.3). 9 in 10 people of the study were between 12
+  and 20.
+- It always lies between 12 and 20, so it cannot show slow or fast breathing.
+- One person checked: for the phone scan of 2026-12-02 at 22:46 (man of 39, heart rate 85) it gives
+  17. Scans of the same person in which the breaths could be counted read 21 and 22, and an Aurae
+  report 20.
+- The people of the study were at rest for an ECG and had been asked to breathe shallowly.
+- The sheet keeps it in a column of its own (Breathing rate, usual value estimate), apart from the
+  rates counted by the scan.
 
 **Checking the estimates against devices.** The sheet keeps each estimate in its own column, next to
 the device reading when one was typed in. The Accuracy check tab compares them: average gap between
@@ -338,6 +371,13 @@ phone the messages under the picture kept alternating and no scan reached the sh
 - A faint pulse. The third laptop scan was steady and still gave no reading: clearness 0.82 where 1.3
   is needed, closest rate 91. This person's pulse is about 0.05% of the skin level on that camera,
   which is at the edge of what one minute can show (see Made-up scans with a weak pulse, below).
+
+**Real scans with version 2.3** (2026-12-02, late evening). A laptop scan and a phone scan gave no
+reading (clearness 0.06 and 0.21). A phone scan between them gave heart rate 85, signal Good
+(clearness 1.66, all three ways of reading and all three sets of skin agreeing). In that scan no sign
+of breathing stood clear of its drift (1.5 to 1.9 times, where 5 or more is needed), so the breathing
+rate was left blank. Since version 2.4 the usual value for the person is shown in that case (see
+Estimates by formula).
 
 **Would a longer scan read a faint pulse?** Tried, and not taken up. With a longer scan the limit on
 clearness can be lower, because scans with no pulse spread less. A lower limit also lets through more
@@ -446,7 +486,7 @@ Google Sheet "Twin Face Scan":
 
 | Tab | What it holds |
 |---|---|
-| Scans | One row per scan attempt, with or without a reading (88 columns) |
+| Scans | One row per scan attempt, with or without a reading (89 columns) |
 | Accuracy check | Counts, reasons for no reading, scan heart rate against device pulse, formula estimates against device readings |
 | Column guide | What every column holds and how it is worked out |
 | Raw data | Exactly what the page sent, including the colour signal, so any reading can be worked out again |

@@ -13,9 +13,11 @@
  *   estimate   blood pressure, mean arterial pressure, oxygen level and breathing rate when no device
  *              reading was typed in; and SDNN, RMSSD, pNN50 and the stress index when the scan could not
  *              time single heartbeats closely enough to measure them (then the usual value for the
- *              person's age, sex and heart rate is shown). Marked "Estimate", with no typical-range
+ *              person's age, sex and heart rate is shown). The breathing rate is counted from the movement
+ *              of the face where the scan shows it; where it does not, the usual value for the person's
+ *              age, sex and heart rate is shown, and the card says so. Marked "Estimate", with no typical-range
  *              verdict, and not counted in the summary. The formulas are in calc.js (circulation,
- *              typicalVariation) and engine.js (oxygenEstimate, breathingRate), each with what it can and
+ *              typicalVariation, typicalBreathing) and engine.js (oxygenEstimate, breathingRate), each with what it can and
  *              cannot tell. A measured reading, or one typed in from a device, always takes the place of
  *              an estimate. SHOW_ESTIMATES: false in config.js hides them all.
  * A value that is neither measured nor estimated says what is needed to get it.
@@ -28,6 +30,7 @@ window.TwinReport = (function () {
     map: 'Estimate. The formula takes this to be the same for everyone. A BP reading gives your own.',
     spo2: 'Estimate from the red and blue parts of the pulse signal. Not a measurement. Use a pulse oximeter for your reading.',
     breathing: 'Estimate from the small movement of your face with each breath.',
+    breathing_usual: 'Estimate: the usual value for your age, sex and heart rate. Your breaths could not be counted in this scan.',
     variation: 'Estimate: the usual value for your age, sex and heart rate. Not measured in this scan.',
     stress: 'Estimate from the usual heartbeat variation for your age, sex and heart rate. Not measured in this scan.'
   };
@@ -107,6 +110,8 @@ window.TwinReport = (function () {
     // estimates (see the top of this file): only with a heart rate from the scan, and only when switched on
     var showEst = cfg.SHOW_ESTIMATES !== false;
     var br = showEst && res && res.ok && res.breathing && res.breathing.ok ? Math.round(res.breathing.rate) : null;
+    // usual breathing rate for age, sex and heart rate: shown only where the scan gave a heart rate but could not count the breaths
+    var brUsual = calc.typicalBreathing(person, showEst ? hr : null);
     var circ = calc.circulation(person, showEst ? hr : null);
     var usual = calc.typicalVariation(person, showEst ? hr : null);      // usual variation for age, sex and heart rate; shown only where the scan measured none
     var o2 = res && res.ok && showEst && res.spo2_estimate ? res.spo2_estimate.value : null;
@@ -149,7 +154,7 @@ window.TwinReport = (function () {
 
     var vitals = [
       banded('Heart rate', 'Number of heartbeats a minute at rest.', hr, 'bpm', BANDS.heart_rate, '60 to 100 bpm', { missing: clearer }),
-      estimate('Breathing rate', 'Number of breaths a minute.', [{ value: br }], 'breaths/min', EST.breathing,
+      estimate('Breathing rate', 'Number of breaths a minute.', [{ value: has(br) ? br : brUsual }], 'breaths/min', has(br) ? EST.breathing : EST.breathing_usual,
         'No steady breathing rhythm was seen in this scan. Sit still and breathe normally for the whole scan.'),
       bp,
       has(person.spo2) || !has(o2Est)
@@ -225,7 +230,7 @@ window.TwinReport = (function () {
       flat: { hr: hr, breathing: br, hrv: hrv, body: body, heart: heart, map: map,
         // the estimates, kept apart from device readings all the way to the sheet
         est: { bp_sys: circ.bp_sys, bp_dia: circ.bp_dia, map: circ.map, cardiac_output_l: circ.cardiac_output_l, stroke_volume_ml: circ.stroke_volume_ml, spo2: o2Est,
-          sdnn: usual.sdnn_ms, rmssd: usual.rmssd_ms, pnn50: usual.pnn50_pct, stress_index: usual.stress_index } } };
+          sdnn: usual.sdnn_ms, rmssd: usual.rmssd_ms, pnn50: usual.pnn50_pct, stress_index: usual.stress_index, breathing: brUsual } } };
   }
 
   // ---------------------------------------------------------------- on screen

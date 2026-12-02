@@ -214,6 +214,52 @@
       stress_index: r(share / (2 * gap * sdnn * range / 1000), 0) };
   }
 
+  /*
+   * Usual breathing rate at rest for the person's age, sex and heart rate. Shown marked "Estimate" when the
+   * scan could not count the breaths. It is not a reading of this person.
+   *
+   *   usual breathing rate = middle value for the age group and sex
+   *                          + 0.1 x (heart rate - usual heart rate: 64 for men, 66 for women)
+   *   kept between 12 and 20, and rounded to a whole breath
+   *
+   * Source: Rueckert-Eheberg and others, "Respiratory rate and its associations with disease and lifestyle
+   * factors in the general population - results from the KORA-FF4 study", PLOS ONE 2025,
+   * doi 10.1371/journal.pone.0318502 (2,224 adults aged 39 to 88 in southern Germany; breathing rate worked
+   * out from a 5-minute resting ECG). Middle values (medians) of its Table 1:
+   *     age         men      women
+   *     39 to 48    15.37    15.80
+   *     49 to 58    15.16    15.33
+   *     59 to 68    15.68    15.92
+   *     69 to 78    16.26    16.06
+   *     79 to 88    16.91    17.07
+   * Below 39 the value of the youngest group is used, and above 88 that of the oldest (the study has nobody of
+   * those ages). For a sex other than Male or Female the two are averaged (usual heart rate 65).
+   *
+   * The 0.1 is not printed in the paper. It is worked out from its figures: heart rate and breathing rate rose
+   * and fell together with a rank correlation of 0.368; the middle half of the breathing rates was 3.16 wide,
+   * the middle half of the heart rates 11.4 (women) and 13.4 (men). For bell-shaped spreads that comes to
+   * 0.094 to 0.098 breaths for each beat. The usual heart rates are the paper's medians (63.9 and 66.0).
+   * 12 to 20 is where 9 in 10 people of the study were.
+   *
+   * What to know about it:
+   *   - People of the same age, sex and heart rate still differ by about 2 breaths a minute either way
+   *     (2.2 with the heart rate taken in, 2.3 without). So the value says what is usual, not how this person
+   *     breathed during the scan.
+   *   - The study's people were at rest for an ECG and had been asked to breathe shallowly.
+   */
+  var BREATHING = { from: [39, 49, 59, 69, 79], Male: [15.37, 15.16, 15.68, 16.26, 16.91], Female: [15.80, 15.33, 15.92, 16.06, 17.07],
+    usualHr: { Male: 64, Female: 66 }, perBeat: 0.1, least: 12, most: 20 };
+  function typicalBreathing(p, restingHr) {
+    var a = p && p.age, hr = restingHr;
+    if (!hr || !a || a < 18 || hr < 35 || hr > 150) return null;
+    var i = 0;
+    for (var k = 0; k < BREATHING.from.length; k++) if (a >= BREATHING.from[k]) i = k;
+    var known = p.sex === 'Male' || p.sex === 'Female';
+    var mid = known ? BREATHING[p.sex][i] : (BREATHING.Male[i] + BREATHING.Female[i]) / 2;
+    var v = mid + BREATHING.perBeat * (hr - (known ? BREATHING.usualHr[p.sex] : 65));
+    return r(Math.max(BREATHING.least, Math.min(BREATHING.most, v)), 0);
+  }
+
   return { body: body, heart: heart, circulation: circulation, meanArterialPressure: meanArterialPressure, pnn50FromRmssd: pnn50FromRmssd,
-    typicalVariation: typicalVariation, round: r };
+    typicalVariation: typicalVariation, typicalBreathing: typicalBreathing, round: r };
 });

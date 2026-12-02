@@ -74,4 +74,32 @@ for (const sex of ['Male', 'Female', 'Other']) for (let a = 18; a <= 85; a += 1)
 expect('older or faster never gives more variation, over ' + cases + ' cases: cases out of order', order, 0);
 const span = [tv(18, 'Female', 40), tv(85, 'Male', 140)];
 console.log('Span: woman 18 at heart rate 40 ' + JSON.stringify(span[0]) + ' | man 85 at heart rate 140 ' + JSON.stringify(span[1]));
+// The usual breathing rate (calc.js, typicalBreathing): at the usual heart rate (64 for men, 66 for women) it must give the
+// middle value of the age group and sex in Rueckert-Eheberg and others, PLOS ONE 2025 (KORA-FF4), as a whole breath; and it
+// must move by 0.1 breaths for each beat of heart rate, staying between 12 and 20.
+const tb = (age, sex, hr) => c.typicalBreathing({ age: age, sex: sex }, hr);
+console.log('\nUsual breathing rate for age, sex and heart rate');
+[[39, 'Male', 15.37], [48, 'Male', 15.37], [49, 'Male', 15.16], [58, 'Male', 15.16], [59, 'Male', 15.68], [69, 'Male', 16.26], [79, 'Male', 16.91], [88, 'Male', 16.91],
+ [39, 'Female', 15.80], [49, 'Female', 15.33], [59, 'Female', 15.92], [69, 'Female', 16.06], [79, 'Female', 17.07]].forEach(function (x) {
+  expect(x[1] + ' aged ' + x[0] + ' at the usual heart rate: the middle value of the group, ' + x[2] + ', as a whole breath', tb(x[0], x[1], x[1] === 'Male' ? 64 : 66), Math.round(x[2]));
+});
+expect('man of 39 at heart rate 85: 15.37 + 0.1 x (85 - 64) = 17.47', tb(39, 'Male', 85), 17);
+expect('man of 39 at heart rate 100: 15.37 + 3.6 = 18.97', tb(39, 'Male', 100), 19);
+expect('man of 39 at heart rate 50: 15.37 - 1.4 = 13.97', tb(39, 'Male', 50), 14);
+expect('woman of 60 at heart rate 76: 15.92 + 1.0 = 16.92', tb(60, 'Female', 76), 17);
+expect('never above 20 (man of 80 at heart rate 140)', tb(80, 'Male', 140), 20);
+expect('never below 12 (man of 50 at heart rate 35: 15.16 - 2.9 = 12.26)', tb(50, 'Male', 35), 12);
+expect('under 39: the value of the youngest group (man of 25 at 64)', tb(25, 'Male', 64), 15);
+expect('above 88: the value of the oldest group (man of 95 at 64)', tb(95, 'Male', 64), 17);
+expect('another sex: between the two (aged 40 at 65: 15.585)', tb(40, 'Other', 65), 16);
+expect('no age: no value', c.typicalBreathing({ sex: 'Male' }, 70), null);
+expect('no heart rate: no value', tb(39, 'Male', null), null);
+expect('under 18: no value', tb(17, 'Male', 70), null);
+let outside = 0, down = 0, n3 = 0;
+for (const sex of ['Male', 'Female', 'Other']) for (let a = 18; a <= 95; a++) for (let hr = 35; hr <= 150; hr += 5) {
+  const v = tb(a, sex, hr), faster = tb(a, sex, Math.min(150, hr + 5)); n3++;
+  if (!(v >= 12 && v <= 20)) outside++; if (faster < v) down++;
+}
+expect('always from 12 to 20, over ' + n3 + ' cases: cases outside', outside, 0);
+expect('a faster heart never gives a lower value: cases out of order', down, 0);
 process.exit(bad ? 1 : 0);

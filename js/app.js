@@ -399,6 +399,7 @@
     if (sending) state.diagSending = sending;
     var res = state.res || {}, q = res.quality || {}, meta = (state.scan && state.scan.meta) || {};
     var two = function (v) { return v == null ? 'not known' : String(Math.round(v * 100) / 100); };
+    var usualBreathing = state.model && state.model.flat && state.model.flat.est ? state.model.flat.est.breathing : null;
     var rows = [
       ['Full scan', state.noSave ? 'Not sent (saving is switched off)' : (state.diagSending || 'Getting ready to send')],
       ['Frames read', meta.frames != null ? meta.frames + (meta.frames_missed_by_page ? ', ' + meta.frames_missed_by_page + ' missed' : ', none missed') : 'none'],
@@ -407,12 +408,13 @@
       ['Agreement', (q.readings_agree != null ? q.readings_agree : 0) + ' of 3 ways of reading, ' + (q.areas_agree != null ? q.areas_agree : 0) + ' of 3 sets of skin'],
       ['Closest rate found', res.ok ? Math.round(res.heart_rate) + ' bpm, shown as the heart rate'
         : (res.hr_unconfirmed != null ? Math.round(res.hr_unconfirmed) + ' bpm, not sure enough to show' : 'none')],
-      ['Breathing', !res.breathing ? 'not worked out (needs a heart rate first)'
+      ['Breathing', (!res.breathing ? 'not worked out (needs a heart rate first)'
         : res.breathing.ok ? Math.round(res.breathing.rate) + ' a minute, from ' + res.breathing.how
-        : res.breathing.not_given === 'two rates' ? 'not shown: two different rhythms were found and neither was clearly the stronger'
-        : res.breathing.not_given === 'rhythm at half the rate' ? 'not shown: a rhythm at half the rate was nearly as clear (slow breathing, or drift)'
-        : res.breathing.unconfirmed != null ? 'not shown: the clearest sign (' + res.breathing.unconfirmed_from + ', ' + Math.round(res.breathing.unconfirmed) + ' a minute) does not stand clear enough of the drift'
-        : 'no steady rhythm seen'],
+        : res.breathing.not_given === 'two rates' ? 'not counted: two different rhythms were found and neither was clearly the stronger'
+        : res.breathing.not_given === 'rhythm at half the rate' ? 'not counted: a rhythm at half the rate was nearly as clear (slow breathing, or drift)'
+        : res.breathing.unconfirmed != null ? 'not counted: the clearest sign (' + res.breathing.unconfirmed_from + ', ' + Math.round(res.breathing.unconfirmed) + ' a minute) does not stand clear enough of the drift'
+        : 'not counted: no steady rhythm seen') +
+        (res.ok && res.breathing && !res.breathing.ok && usualBreathing != null ? '. Shown in its place, as an estimate: the usual value for the age, sex and heart rate, ' + usualBreathing + ' a minute' : '')],
       ['Beat timing', !res.ok ? 'not worked out (needs a heart rate first)'
         : res.hrv ? 'close enough: SDNN' + (res.hrv.rmssd_ms != null ? ', RMSSD and pNN50' : '') + ' and the stress index are measured'
         : (q.beat_timing_error_ms != null ? 'each beat timed to ' + (q.beat_timing_error_ms > 150 ? 'more than 150' : 'about ' + Math.round(q.beat_timing_error_ms)) + ' ms' : 'beats could not be timed') + '; measuring the variation needs about 20 ms, so usual values are shown as estimates'],
@@ -544,7 +546,10 @@
       breathing_how: res.ok && res.breathing && res.breathing.ok ? res.breathing.how : '',
       // usual heartbeat variation for the person's age, sex and heart rate (calc.js typicalVariation): saved with every
       // reading, next to the measured columns, which stay empty unless the scan itself measured the variation
-      sdnn_est: m.est.sdnn, rmssd_est: m.est.rmssd, pnn50_est: m.est.pnn50, stress_index_est: m.est.stress_index
+      sdnn_est: m.est.sdnn, rmssd_est: m.est.rmssd, pnn50_est: m.est.pnn50, stress_index_est: m.est.stress_index,
+      // usual breathing rate for the person's age, sex and heart rate (calc.js typicalBreathing): saved with every reading, next to
+      // the breathing rate column, which stays empty unless the scan itself counted the breaths
+      breathing_est: m.est.breathing
     };
     var item = {
       values: v,
