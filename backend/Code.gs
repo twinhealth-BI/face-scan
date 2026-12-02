@@ -154,13 +154,18 @@ function letter_(n) { var s = ''; while (n > 0) { var m = (n - 1) % 26; s = Stri
 // ------------------------------------------------------------------ receiving a scan
 
 /*
- * The "Raw data" tab is the form's own tab. Its columns, as the form writes them:
- *   A  time the form received the scan
- *   B  the scan record: JSON with every value of the Scans row, by key
- *   C  reading details: everything the pulse reading code reported, as JSON
- *   D  colour signal, part 1      E  colour signal, part 2
+ * The "Raw data" tab is the form's own tab. The form accepts about 32,000 characters at a time,
+ * so the page sends one scan as several deliveries, each of which becomes one row here:
+ *   first the scan record (kind "scan"), then the colour signal in pieces (kind "signal").
+ * Columns, as the form writes them:
+ *   A  time the form received the delivery
+ *   B  what the delivery is, as JSON. For a scan record: every value of the Scans row, by key.
+ *      For a piece of signal: the Scan ID it belongs to, its number and how many pieces there are.
+ *   C  reading details (scan record only): what the pulse reading code reported, as JSON
+ *   D  the piece of colour signal (signal deliveries only)
+ *   E  not used
  * and one column filled by this script:
- *   F  what happened to the record ("Scans row 12", "Already in Scans", or "Not added: reason")
+ *   F  what happened ("Scans row 12", "Already in Scans", "Signal piece 2 of 3 for TFS-...", or "Not added: reason")
  */
 var RAW_RECORD = 2, RAW_RESULT = 6;
 
@@ -183,7 +188,11 @@ function processPending() {
 
 function handle_(recordText) {
   try {
-    return addScan_(JSON.parse(String(recordText)));
+    var data = JSON.parse(String(recordText));
+    if (data && data.app === APP && data.kind === 'signal') {
+      return 'Signal piece ' + Number(data.part) + ' of ' + Number(data.parts) + ' for ' + String(data.scan_id).slice(0, 40);
+    }
+    return addScan_(data);
   } catch (err) {
     return 'Not added: ' + String(err && err.message ? err.message : err).slice(0, 150);
   }
@@ -284,14 +293,16 @@ function rawTab_(ss) {
 
 var RAW_HEADERS = ['Timestamp', 'record', 'details', 'signal1', 'signal2', 'Result'];
 var RAW_NOTES = [
-  'When the form received the scan.',
-  'The scan record as the page sent it: JSON with every value of the Scans row, by key.',
-  'Everything the pulse reading code reported for this scan, as JSON: quality numbers, heart-rate track and beat times.',
-  'Colour signal of the scan, packed. Starts with "v1;frames=N;step=K;" and then, for every frame, 32 bytes written as URL-safe base64: ' +
+  'When the form received the delivery. One scan arrives as several deliveries: the scan record first, then the colour signal in pieces.',
+  'What the delivery is, as JSON. For a scan record (kind "scan"): every value of the Scans row, by key. ' +
+    'For a piece of signal (kind "signal"): the Scan ID it belongs to, its number (part) and how many pieces there are (parts).',
+  'Scan record only. What the pulse reading code reported for this scan, as JSON: quality numbers, heart-rate track and beat times.',
+  'Signal deliveries only. One piece of the colour signal. Join the pieces of one Scan ID in order of their number to get the whole signal. ' +
+    'It starts with "v1;frames=N;step=K;" and then holds, for every frame, 32 bytes written as URL-safe base64: ' +
     'time since the previous frame in tenths of a millisecond (2 bytes), then red, green, blue of the forehead, cheek 1, cheek 2 and the background ' +
     '(each value times 256, 2 bytes each), then face x, face y and face width in pixels times 16 (2 bytes each).',
-  'Continues part 1 when the signal is longer than one cell can hold.',
-  'Written by the script: the Scans row the record went to, or why it was not added.'
+  'Not used.',
+  'Written by the script: the Scans row the record went to, which piece of signal this is, or why a record was not added.'
 ];
 
 function grow_(sheet, columns) {

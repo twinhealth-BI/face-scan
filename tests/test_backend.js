@@ -105,7 +105,7 @@ const values = { scan_id: 'TFS-20261202-104512-A7K2', scan_date: '2026-12-02', s
   attempt: 1, org: 'TEST-01', posture: 'Sitting', name: '=IMPORTXML("http://x","//a")', mobile: '+91 98765 43210', email: 'test.member@example.com', member_id: '00123',
   age: 38, sex: 'Male', height_cm: 168, weight_kg: 73, waist_cm: 86.4, consent: 'Yes', heart_rate: 65, breathing_rate: '', sdnn: 41.2, bmi: 25.9,
   pulse_gap: -0.4, device_pulse: 65, start_epoch_ms: 1796188512000, engine: 'twin-pulse-1.2', page: 'twin-face-scan-1.1', unknown_key: 'ignored' };
-const record = JSON.stringify({ app: 'twin-face-scan', values });
+const record = JSON.stringify({ app: 'twin-face-scan', kind: 'scan', values });
 let res = deliver(record, 'v1;frames=3;step=1;AAAA');
 ok(res === 'Scans row 2', 'a delivered scan is added to Scans: "' + res + '"');
 const at = k => scans.cell(2, cols.findIndex(c => c.key === k) + 1);
@@ -125,6 +125,8 @@ res = deliver(JSON.stringify({ app: 'something-else', values }));
 ok(/^Not added: not a scan record/.test(res), 'a record from anything else is refused: "' + res + '"');
 res = deliver(JSON.stringify({ app: 'twin-face-scan', values: Object.assign({}, values, { scan_id: 'x' }) }));
 ok(/^Not added: Scan ID/.test(res), 'a record without a proper Scan ID is refused: "' + res + '"');
+res = deliver(JSON.stringify({ app: 'twin-face-scan', kind: 'signal', scan_id: values.scan_id, part: 2, parts: 3 }), 'AAAA');
+ok(res === 'Signal piece 2 of 3 for TFS-20261202-104512-A7K2' && scans.getLastRow() === 2, 'a piece of signal is labelled and adds nothing to Scans: "' + res + '"');
 res = deliver('not json');
 ok(/^Not added:/.test(res) && scans.getLastRow() === 2, 'a record that is not JSON is marked, and nothing is added: "' + res.slice(0, 40) + '"');
 // catch-up: a record that arrived while the trigger was off
