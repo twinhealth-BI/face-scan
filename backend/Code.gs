@@ -1,32 +1,38 @@
 /**
  * Twin face scan: saving scans to this Google Sheet
  *
- * This script belongs to the Google Sheet "Twin Face Scan". The scan page sends every scan here
- * the moment it finishes. The script checks what arrived and adds one row to the "Scans" tab.
- * The video never leaves the phone; only the readings and the colour signal are sent.
+ * This script belongs to the Google Sheet "Twin Face Scan".
+ *
+ * How a scan gets here
+ *   The scan page sends every scan, the moment it finishes, through a Google Form that members
+ *   never see (it is only the pipe into this sheet). The form writes what it receives into the
+ *   "Raw data" tab. That arrival starts onScanReceived below, which checks the scan and adds one
+ *   row to the "Scans" tab. The video never leaves the phone; only the readings and the colour
+ *   signal are sent.
  *
  * Tabs
  *   Scans           one row per scan attempt, with or without a reading. Columns are listed in SECTIONS below.
  *   Accuracy check  counts, and the comparison of scan heart rate with a pulse device, worked out by
  *                   sheet formulas from "Scans".
- *   Column guide    what every column of "Scans" holds and how it is worked out (written from SECTIONS).
- *   Signals         the colour signal of each scan, so any reading can be worked out again later.
+ *   Column guide    what every column holds and how it is worked out (written from SECTIONS).
+ *   Raw data        exactly what the page sent for each scan, including the colour signal, so any
+ *                   reading can be worked out again later. Filled by the form, not by people.
  *
  * To set up or repair the tabs: pick "setup" in the function list above the code and press Run.
  * It only writes headers, formats and formulas. It never deletes scan rows.
  *
+ * To switch on the automatic step: run "installTrigger" once. To catch up on scans that arrived
+ * while it was off, run "processPending".
+ *
  * To add a column: add a line at the END of the last section, run setup, and send a value with the
  * same key from the page (saveToSheet in js/app.js).
- *
- * After changing this file: Deploy > Manage deployments > edit > Version "New version" > Deploy.
- * The web address of the script stays the same.
  *
  * @OnlyCurrentDoc
  */
 
 var APP = 'twin-face-scan';
-var SCANS = 'Scans', CHECK = 'Accuracy check', GUIDE = 'Column guide', SIGNALS = 'Signals';
-var MAX_ROWS_A_DAY = 3000;          // stops the sheet being flooded if the web address is misused
+var SCANS = 'Scans', CHECK = 'Accuracy check', GUIDE = 'Column guide', RAW = 'Raw data';
+var MAX_ROWS_A_DAY = 3000;          // stops the Scans tab being flooded if the form address is misused
 var NAVY = '#2D4079', MID = '#4F62A0', PALE = '#F4F1F6', INPUT = '#FFF4CC';
 
 /*
@@ -147,22 +153,40 @@ function letter_(n) { var s = ''; while (n > 0) { var m = (n - 1) % 26; s = Stri
 
 // ------------------------------------------------------------------ receiving a scan
 
-function doGet() {
-  return reply_({ ok: true, service: 'Twin face scan' });
+/*
+ * The "Raw data" tab is the form's own tab. Its columns, as the form writes them:
+ *   A  time the form received the scan
+ *   B  the scan record: JSON with every value of the Scans row, by key
+ *   C  reading details: everything the pulse reading code reported, as JSON
+ *   D  colour signal, part 1      E  colour signal, part 2
+ * and one column filled by this script:
+ *   F  what happened to the record ("Scans row 12", "Already in Scans", or "Not added: reason")
+ */
+var RAW_RECORD = 2, RAW_RESULT = 6;
+
+// Runs by itself each time the form delivers a scan (see installTrigger).
+function onScanReceived(e) {
+  var sheet = e.range.getSheet(), row = e.range.getRow();
+  sheet.getRange(row, RAW_RESULT).setValue(handle_(sheet.getRange(row, RAW_RECORD).getValue()));
 }
 
-function doPost(e) {
-  var out;
-  try {
-    out = save_(JSON.parse(e.postData.contents));
-  } catch (err) {
-    out = { ok: false, error: String(err && err.message ? err.message : err).slice(0, 200) };
+// Goes through "Raw data" and handles every record that has no result yet.
+function processPending() {
+  var raw = rawTab_(SpreadsheetApp.getActiveSpreadsheet());
+  if (!raw || raw.getLastRow() < 2) return;
+  var n = raw.getLastRow() - 1;
+  var records = raw.getRange(2, RAW_RECORD, n, 1).getValues(), results = raw.getRange(2, RAW_RESULT, n, 1).getValues();
+  for (var i = 0; i < n; i++) {
+    if (records[i][0] !== '' && results[i][0] === '') raw.getRange(i + 2, RAW_RESULT).setValue(handle_(records[i][0]));
   }
-  return reply_(out);
 }
 
-function reply_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+function handle_(recordText) {
+  try {
+    return addScan_(JSON.parse(String(recordText)));
+  } catch (err) {
+    return 'Not added: ' + String(err && err.message ? err.message : err).slice(0, 150);
+  }
 }
 
 // Text typed by a person is stored as plain text: a leading apostrophe tells the sheet not to read
@@ -194,10 +218,11 @@ function nowSerial_() {
   return dateSerial_(p[0]) + timeFraction_(p[1]);
 }
 
-function save_(data) {
-  if (!data || data.app !== APP || !data.values) throw new Error('not_a_scan');
+// Checks one record and adds it to "Scans". Returns the words written next to the record in "Raw data".
+function addScan_(data) {
+  if (!data || data.app !== APP || !data.values) throw new Error('not a scan record');
   var v = data.values, id = String(v.scan_id || '');
-  if (!/^TFS-\d{8}-\d{6}-[A-Z0-9]{4}$/.test(id)) throw new Error('bad_scan_id');
+  if (!/^TFS-\d{8}-\d{6}-[A-Z0-9]{4}$/.test(id)) throw new Error('Scan ID missing or not in the usual form');
 
   var cols = columns_(), stamp = nowSerial_();
   var row = cols.map(function (c) {
@@ -209,48 +234,65 @@ function save_(data) {
     return number_(x);
   });
   var formats = cols.map(function (c) { return FORMATS[c.kind] || 'General'; });
-  var signal = data.signal || [];
 
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var scans = ss.getSheetByName(SCANS);
-    if (!scans) throw new Error('scans_tab_missing');
+    var scans = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SCANS);
+    if (!scans) throw new Error('the Scans tab is missing; run setup');
 
-    // the phone sends a scan again if it did not hear back; the same scan is never written twice
+    // the phone sends a scan again if it is not sure the first try went through; the same scan is never written twice
     if (scans.getLastRow() > 1 &&
         scans.getRange(2, 1, scans.getLastRow() - 1, 1).createTextFinder(id).matchEntireCell(true).findNext()) {
-      return { ok: true, saved: false, duplicate: true };
+      return 'Already in Scans';
     }
 
     var props = PropertiesService.getScriptProperties();
     var dayKey = 'rows_' + Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyyMMdd');
     var today = Number(props.getProperty(dayKey) || 0);
-    if (today >= MAX_ROWS_A_DAY) throw new Error('daily_limit');
+    if (today >= MAX_ROWS_A_DAY) throw new Error('more than ' + MAX_ROWS_A_DAY + ' scans today; run processPending tomorrow');
 
     var r = scans.getLastRow() + 1;
     if (r > scans.getMaxRows()) scans.insertRowsAfter(scans.getMaxRows(), 500);
     scans.getRange(r, 1, 1, row.length).setNumberFormats([formats]).setValues([row]);
-
-    var sig = ss.getSheetByName(SIGNALS);
-    if (sig) {
-      var sr = sig.getLastRow() + 1;
-      if (sr > sig.getMaxRows()) sig.insertRowsAfter(sig.getMaxRows(), 500);
-      sig.getRange(sr, 1, 1, 5).setNumberFormats([['General', FORMATS.stamp, 'General', 'General', 'General']])
-        .setValues([[text_(id), stamp, text_(signal[0], 49000), text_(signal[1], 49000), text_(data.details, 49000)]]);
-    }
     props.setProperty(dayKey, String(today + 1));
     SpreadsheetApp.flush();
-    return { ok: true, saved: true, row: r };
+    return 'Scans row ' + r;
   } finally {
     lock.releaseLock();
   }
 }
 
+// Switches on the automatic step: from then on, every scan the form delivers is added to "Scans".
+function installTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'onScanReceived') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('onScanReceived').forSpreadsheet(SpreadsheetApp.getActiveSpreadsheet()).onFormSubmit().create();
+}
+
 // ------------------------------------------------------------------ setting up the tabs
 
 function tab_(ss, name) { return ss.getSheetByName(name) || ss.insertSheet(name, ss.getSheets().length); }
+
+// the tab the form writes into: the one tab of this file that is linked to a form
+function rawTab_(ss) {
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) if (sheets[i].getFormUrl()) return sheets[i];
+  return null;
+}
+
+var RAW_HEADERS = ['Timestamp', 'record', 'details', 'signal1', 'signal2', 'Result'];
+var RAW_NOTES = [
+  'When the form received the scan.',
+  'The scan record as the page sent it: JSON with every value of the Scans row, by key.',
+  'Everything the pulse reading code reported for this scan, as JSON: quality numbers, heart-rate track and beat times.',
+  'Colour signal of the scan, packed. Starts with "v1;frames=N;step=K;" and then, for every frame, 32 bytes written as URL-safe base64: ' +
+    'time since the previous frame in tenths of a millisecond (2 bytes), then red, green, blue of the forehead, cheek 1, cheek 2 and the background ' +
+    '(each value times 256, 2 bytes each), then face x, face y and face width in pixels times 16 (2 bytes each).',
+  'Continues part 1 when the signal is longer than one cell can hold.',
+  'Written by the script: the Scans row the record went to, or why it was not added.'
+];
 
 function grow_(sheet, columns) {
   if (sheet.getMaxColumns() < columns) sheet.insertColumnsAfter(sheet.getMaxColumns(), columns - sheet.getMaxColumns());
@@ -285,43 +327,42 @@ function setup() {
       : c.key === 'name' || c.key === 'reason' || c.key === 'saved_at' ? 160 : 120);
   });
 
-  // ---- Signals
-  var sig = tab_(ss, SIGNALS);
-  grow_(sig, 5);
-  var sh = sig.getRange(1, 1, 1, 5);
-  sh.setValues([['Scan ID', 'Saved at (IST)', 'Signal, part 1', 'Signal, part 2', 'Reading details']]);
-  sh.setNotes([['Same Scan ID as in the Scans tab.', 'When the row reached the sheet, India time.',
-    'Colour signal of the scan, packed. Starts with "v1;frames=N;step=K;" and then, for every frame, 32 bytes written as URL-safe base64: ' +
-    'time since the previous frame in tenths of a millisecond (2 bytes), then red, green, blue of the forehead, cheek 1, cheek 2 and the background ' +
-    '(each value times 256, 2 bytes each), then face x, face y and face width in pixels times 16 (2 bytes each).',
-    'Continues part 1 when the signal is longer than one cell can hold.',
-    'Everything the pulse reading code reported for this scan, as JSON: quality numbers, heart-rate track and beat times.']]);
-  headerStyle_(sh);
-  sig.setFrozenRows(1);
-  sig.setColumnWidth(1, 190); sig.setColumnWidth(2, 160); sig.setColumnWidths(3, 3, 260);
-  sig.getRange(2, 1, Math.max(1, sig.getMaxRows() - 1), 5).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
-  sig.getRange(2, 2, Math.max(1, sig.getMaxRows() - 1), 1).setNumberFormat(FORMATS.stamp);
+  // ---- Raw data (the form's own tab)
+  var old = ss.getSheetByName('Signals');            // tab made by an earlier version of this script
+  if (old && !old.getFormUrl() && old.getLastRow() <= 1) ss.deleteSheet(old);
+  var raw = rawTab_(ss);
+  if (raw) {
+    if (raw.getName() !== RAW) raw.setName(RAW);
+    grow_(raw, RAW_RESULT);
+    raw.getRange(1, RAW_RESULT).setValue('Result');
+    raw.getRange(1, 1, 1, RAW_RESULT).setNotes([RAW_NOTES]);
+    raw.setFrozenRows(1);
+    raw.setColumnWidth(1, 160); raw.setColumnWidths(2, 4, 240); raw.setColumnWidth(RAW_RESULT, 220);
+    raw.getRange(1, 2, raw.getMaxRows(), 4).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+  }
 
   // ---- Column guide
   var guide = tab_(ss, GUIDE);
   grow_(guide, 4);
   guide.getRange(1, 1, guide.getMaxRows(), 4).clearContent();
   var gh = guide.getRange(1, 1, 1, 4);
-  gh.setValues([['Column', 'Header in Scans', 'Group', 'What it holds']]);
+  gh.setValues([['Column', 'Header', 'Group', 'What it holds']]);
   headerStyle_(gh);
-  if (guide.getMaxRows() < n + 1) guide.insertRowsAfter(guide.getMaxRows(), n + 1 - guide.getMaxRows());
-  guide.getRange(2, 1, n, 4).setValues(cols.map(function (c, i) { return [letter_(i + 1), c.header, c.section, c.note]; }))
-    .setVerticalAlignment('top').setWrap(true);
+  var lines = cols.map(function (c, i) { return [letter_(i + 1), c.header, c.section, c.note]; });
+  lines.push(['', '', '', '']);
+  RAW_NOTES.forEach(function (note, i) { lines.push([letter_(i + 1), RAW_HEADERS[i], 'Raw data tab', note]); });
+  if (guide.getMaxRows() < lines.length + 1) guide.insertRowsAfter(guide.getMaxRows(), lines.length + 1 - guide.getMaxRows());
+  guide.getRange(2, 1, lines.length, 4).setValues(lines).setVerticalAlignment('top').setWrap(true);
   guide.setFrozenRows(1);
   guide.setColumnWidth(1, 70); guide.setColumnWidth(2, 240); guide.setColumnWidth(3, 250); guide.setColumnWidth(4, 620);
 
   // ---- Accuracy check
   check_(ss, cols);
 
-  // tab order: Scans, Accuracy check, Column guide, Signals
-  [SCANS, CHECK, GUIDE, SIGNALS].forEach(function (name, i) {
-    ss.setActiveSheet(ss.getSheetByName(name));
-    ss.moveActiveSheet(i + 1);
+  // tab order: Scans, Accuracy check, Column guide, Raw data
+  [SCANS, CHECK, GUIDE, RAW].forEach(function (name, i) {
+    var tab = ss.getSheetByName(name);
+    if (tab) { ss.setActiveSheet(tab); ss.moveActiveSheet(i + 1); }
   });
   ss.setActiveSheet(scans);
 }
