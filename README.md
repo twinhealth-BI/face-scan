@@ -19,7 +19,9 @@ person's details.
 4. Results: how many readings are in their typical range, then four tabs (Key vitals, Heart, Stress,
    Body) with a range bar for each reading. Download the PDF report, or scan again.
 
-The video never leaves the phone. Only the readings and the colour signal of the skin are sent.
+The video never leaves the phone or computer. Only the readings and the colour signal of the skin
+are sent. The page works in a phone browser and a computer browser; the few sentences that name the
+device ("hold the phone", "tilt the screen") change to match.
 
 ## What is measured and what is worked out
 
@@ -72,8 +74,8 @@ Google Sheet "Twin Face Scan":
 How a scan travels: the page sends it through a Google Form that members never see. The form writes
 into the Raw data tab, and the script inside the sheet (`backend/Code.gs`) checks it and adds the row
 to Scans. The form takes about 32,000 characters at a time, so one scan arrives as four deliveries:
-the scan record, then the colour signal in three pieces. If the phone is offline, the scan is kept on
-the phone and sent the next time the page is opened.
+the scan record, then the colour signal in three pieces. If there is no connection, the scan is kept
+in the browser and sent the next time the page is opened.
 
 To join the signal of one scan again: in Raw data, take the rows whose record says `"kind":"signal"`
 with that Scan ID, order them by `part`, and join column D.
@@ -109,8 +111,11 @@ node tests/test_calc.js         body and heart calculations against a sample rep
 node tests/run_engine.js <traces folder> <scans.csv>     engine against scans with known answers
 node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder>     whole page with a simulated camera
 node tests/shot_results.js <pictures folder>             pictures of the screens and the PDF
+node tests/width_check.js <pictures folder>              every screen at nine widths, 320 to 1280: nothing may stick out sideways
+node tests/wording_check.js <pictures folder>            phone or computer wording on phones, a tablet and laptops
 ```
 
-The last three need the synthetic scan set, which is not kept in this repository.
+`run_engine` and `e2e` need the synthetic scan set, which is not kept in this repository. The last
+four open the page from a local server: run `python3 -m http.server 8765` in this folder first.
 
 For wellness information only. Not a medical diagnosis.

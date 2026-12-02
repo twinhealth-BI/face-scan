@@ -60,6 +60,13 @@ h1 { font-size: 31px; line-height: 1.1; letter-spacing: -.022em; font-weight: 70
 .intro-art { width: 84px; height: auto; }
 .privacy { margin: 4px 0 22px; padding: 10px 14px; border-left: 3px solid var(--magenta); background: rgba(255, 255, 255, .7); border-radius: 0 10px 10px 0; font-size: 14.5px; font-weight: 500; color: var(--navy); }
 
+/* A few sentences name the device ("hold the phone", "tilt the screen"). Each is written twice in
+   the page and one is shown: the phone wording, unless the small script at the top of index.html
+   has marked the page as opened on a computer. js/app.js reads the same mark for the "scan again" tips. */
+.for-computer { display: none; }
+.is-computer .for-phone { display: none; }
+.is-computer .for-computer { display: inline; }
+
 /* ---- form */
 .field { margin-bottom: 16px; min-width: 0; }
 label, .label { display: block; font-size: 14px; font-weight: 600; color: var(--navy); margin-bottom: 6px; }
@@ -161,9 +168,13 @@ input:focus-visible { border-color: var(--magenta); box-shadow: 0 0 0 3px rgba(1
 .sum-of { font-size: 13px; font-weight: 500; fill: var(--muted); text-anchor: middle; }
 .sum-text h2 { margin: 0 0 4px; font-size: 19px; line-height: 1.2; font-weight: 700; color: var(--navy); letter-spacing: -.01em; }
 .sum-text p { margin: 0; font-size: 13.5px; color: var(--muted); }
-.who { margin: 14px 2px 0; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 0; align-items: baseline; }
-.who strong { color: var(--ink); font-weight: 600; margin-right: 2px; overflow-wrap: anywhere; }
-.who span::before { content: '\00B7'; margin: 0 7px; color: var(--line); font-weight: 700; }
+/* Name, age, sex, date with a dot between them. Each piece carries its dot in a 17px space on its
+   left, pulled back by the same 17px, so a piece that starts a new line (long name, narrow phone)
+   has its dot outside the box, where it is cut off. No line ever starts with a dot. */
+.who { margin: 14px 2px 0; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 17px; align-items: baseline; overflow: hidden; }
+.who > * { position: relative; margin-left: -17px; padding-left: 17px; }
+.who strong { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.who span::before { content: '\00B7'; position: absolute; left: 0; width: 17px; text-align: center; color: var(--line); font-weight: 700; }
 .signal { display: flex; align-items: center; gap: 9px; margin: 8px 2px 0; font-size: 13.5px; font-weight: 500; color: var(--navy); }
 .signal .q-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--good); flex: none; }
 .signal.is-fair .q-dot { background: var(--warn); }
@@ -232,5 +243,15 @@ input:focus-visible { border-color: var(--magenta); box-shadow: 0 0 0 3px rgba(1
 @media (min-width: 560px) {
   #app { padding-top: 26px; }
   h1 { font-size: 36px; }
+}
+/* Phones narrower than 400: the logo and three named steps do not fit side by side, so only the
+   current step keeps its name and the other two show their number or tick. */
+@media (max-width: 399px) {
+  .steps li:not(.is-now) { font-size: 0; gap: 0; padding: 4px 5px; }
+}
+/* Phones narrower than 360: slimmer result tabs, so all four fit without sliding sideways. */
+@media (max-width: 359px) {
+  .tabs { gap: 5px; }
+  .tab { padding: 0 9px; font-size: 14px; }
 }
 @media (prefers-reduced-motion: reduce) { .ring { transition: none; } }

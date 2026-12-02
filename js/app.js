@@ -265,9 +265,15 @@
     }, 60);
   }
 
+  // Tips that name the device are worded for a phone or for a computer. The small script at the
+  // top of index.html decides which, once, and marks the page; the stylesheet reads the same mark.
+  var onComputer = /(^|\s)is-computer(\s|$)/.test(document.documentElement.className);
   var WHY = {
-    face_lost: ['Your face left the oval during the scan.', ['Keep your face inside the oval until the scan reaches 100%.', 'Hold the phone at eye level, or prop it against something.']],
-    too_much_movement: ['There was too much movement during the scan.', ['Rest your elbows on a table and hold the phone with both hands.', 'Keep your head still and do not talk during the scan.']],
+    face_lost: ['Your face left the oval during the scan.', ['Keep your face inside the oval until the scan reaches 100%.',
+      onComputer ? 'Tilt the screen so the camera is level with your eyes.' : 'Hold the phone at eye level, or prop it against something.']],
+    too_much_movement: ['There was too much movement during the scan.', [
+      onComputer ? 'Sit back and keep your hands off the computer during the scan.' : 'Rest your elbows on a table and hold the phone with both hands.',
+      'Keep your head still and do not talk during the scan.']],
     too_dark_or_too_bright: ['The light on your face was too low or too strong.', ['Sit facing a window or a lamp.', 'Avoid a bright light or window behind you.']],
     interrupted: ['The camera paused or slowed down during the scan.', ['Close other apps that use the camera.', 'Keep this page open and the screen on until the scan reaches 100%.']],
     no_clear_pulse: ['The pulse signal was not clear enough for a reading that can be trusted.', ['Brighter, even light on your face helps the most.', 'Keep very still: rest your elbows on a table.', 'Take off glasses and move hair off your forehead.']]
