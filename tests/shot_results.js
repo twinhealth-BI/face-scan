@@ -35,6 +35,8 @@ const [, , out = '.', kind = 'phone', url = 'http://127.0.0.1:8765/index.html?no
       const model = TwinReport.build(p, res);
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('is-on'));
       document.getElementById('s-result').classList.add('is-on');
+      // the three steps at the top, marked the way the page marks them on the results screen
+      document.querySelectorAll('.steps li').forEach((li, i) => { li.classList.toggle('is-now', i === 2); li.classList.toggle('is-done', i < 2); });
       document.getElementById('retry').hidden = true; document.getElementById('report-wrap').hidden = false;
       TwinReport.render(document.getElementById('report'), model, [['Name', p.name], ['Age', p.age + ' years'], ['Sex', p.sex], ['Date', '2026-12-02']],
         { tone: res.grade === 'High' ? '' : 'is-fair', text: res.grade === 'High' ? 'Scan signal: good.' : 'Scan signal: fair. For the most accurate reading, scan again in brighter light, keeping still.' });
