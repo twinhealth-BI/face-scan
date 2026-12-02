@@ -144,5 +144,76 @@
     return r(200 * upper, 1);
   }
 
-  return { body: body, heart: heart, circulation: circulation, meanArterialPressure: meanArterialPressure, pnn50FromRmssd: pnn50FromRmssd, round: r };
+  /*
+   * Typical heartbeat variation for a person's age, sex and heart rate. These are NOT measurements of the
+   * person. They are the middle values of healthy people of the same age and sex, moved to the person's own
+   * heart rate, from van den Berg and others, "Normal values of corrected heart-rate variability in 10-second
+   * electrocardiograms for all ages", Frontiers in Physiology 2018 (13,943 people without heart disease, high
+   * blood pressure or diabetes, lying down, 10-second recordings).
+   *
+   * The paper gives the middle value (median) of SDNN and RMSSD at a heart rate of 60, by age group and sex
+   * (TYPICAL below), and how both change with heart rate:
+   *   SDNN at the person's heart rate  = SDNN at 60 x e to the power (-0.02263 x (heart rate - 60))
+   *   RMSSD at the person's heart rate = RMSSD at 60 x e to the power (-0.03243 x (heart rate - 60))
+   * Between the middle ages of two age groups (18, 25, 35 ... 85) the value is taken on a straight line on a
+   * log scale; below 18 and above 85 the nearest group is used. For a sex other than Male or Female the two
+   * are averaged.
+   *
+   * Two more numbers follow from those when the heartbeat gaps follow the usual bell curve:
+   *   pNN50        = see pnn50FromRmssd
+   *   Stress index = (% of the gaps in the most common 50 ms band)
+   *                  divided by (2 x average gap in seconds x (longest gap - shortest gap, in seconds)), where
+   *     % of the gaps in the most common 50 ms band = the percent of a bell curve with that SDNN that lies
+   *                                                    within 25 ms of its middle (68% when SDNN is 25 ms)
+   *     longest gap - shortest gap                   = SDNN x the range expected for as many values of a bell
+   *                                                    curve as there are beats in one minute (4.6 x SDNN at
+   *                                                    60 beats, 4.9 x SDNN at 90 beats)
+   *
+   * What to know about them:
+   *   - Two people of the same age, sex and heart rate differ widely. In the paper, SDNN of men aged 30 to 39
+   *     runs from 11 to 129 ms (2nd to 98th percentile) around the middle value of 37.5. So these numbers say
+   *     what is usual, not how this person's heart behaved during the scan.
+   *   - They are for 10-second recordings lying down. SDNN over a whole minute is usually somewhat higher.
+   *   - A higher heart rate or a higher age gives a lower variation and so a higher stress index, for everyone.
+   * The page shows them only when the scan could not measure the variation itself, marked "Estimate".
+   */
+  var TYPICAL = {
+    age: [18, 25, 35, 45, 55, 65, 75, 85],        // middle of the age groups 16-19, 20-29 ... 80-89
+    sdnn: { Male: [60.7, 48.5, 37.5, 30.4, 24.4, 20.4, 17.8, 15.6], Female: [67.3, 56.0, 43.4, 33.3, 25.6, 20.7, 17.9, 16.1] },
+    rmssd: { Male: [70.1, 51.9, 37.7, 29.9, 24.1, 20.7, 19.0, 17.9], Female: [80.4, 63.7, 47.7, 35.8, 27.3, 22.6, 20.3, 19.2] }
+  };
+  // share of a bell curve between -x and +x standard deviations is erf(x divided by the square root of 2); Abramowitz-Stegun 7.1.26
+  function erf(x) {
+    var s = x < 0 ? -1 : 1, a = Math.abs(x), t = 1 / (1 + 0.3275911 * a);
+    return s * (1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-a * a));
+  }
+  function bellPoint(q) {      // the point of the standard bell curve below which a share q of the values lie (found by halving)
+    var lo = -6, hi = 6;
+    for (var i = 0; i < 60; i++) { var mid = (lo + hi) / 2; if (0.5 * (1 + erf(mid / Math.SQRT2)) < q) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  }
+  function atAge(list, age) {
+    var A = TYPICAL.age, n = A.length;
+    if (age <= A[0]) return list[0];
+    if (age >= A[n - 1]) return list[n - 1];
+    for (var i = 1; i < n; i++) if (age <= A[i]) { var f = (age - A[i - 1]) / (A[i] - A[i - 1]); return Math.exp(Math.log(list[i - 1]) + f * (Math.log(list[i]) - Math.log(list[i - 1]))); }
+    return list[n - 1];
+  }
+  function typicalVariation(p, restingHr) {
+    var none = { sdnn_ms: null, rmssd_ms: null, pnn50_pct: null, stress_index: null };
+    var hr = restingHr, a = p.age;
+    if (!hr || !a || hr < 35 || hr > 150) return none;
+    function forSex(table) {
+      if (p.sex === 'Male' || p.sex === 'Female') return atAge(table[p.sex], a);
+      return Math.sqrt(atAge(table.Male, a) * atAge(table.Female, a));
+    }
+    var sdnn = forSex(TYPICAL.sdnn) * Math.exp(-0.02263 * (hr - 60)), rmssd = forSex(TYPICAL.rmssd) * Math.exp(-0.03243 * (hr - 60));
+    var beats = Math.round(hr), range = 2 * bellPoint((beats - 0.375) / (beats + 0.25));      // range expected for that many values, in SDNNs
+    var share = 100 * erf(25 / (sdnn * Math.SQRT2)), gap = 60 / hr;
+    return { sdnn_ms: r(sdnn, 0), rmssd_ms: r(rmssd, 0), pnn50_pct: pnn50FromRmssd(rmssd) == null ? null : r(pnn50FromRmssd(rmssd), 0),
+      stress_index: r(share / (2 * gap * sdnn * range / 1000), 0) };
+  }
+
+  return { body: body, heart: heart, circulation: circulation, meanArterialPressure: meanArterialPressure, pnn50FromRmssd: pnn50FromRmssd,
+    typicalVariation: typicalVariation, round: r };
 });

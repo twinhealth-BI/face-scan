@@ -183,7 +183,7 @@
       }
     } else if (phase === 'countdown') {
       var left = 3 - Math.floor((now - phaseAt) / 1000);
-      if (st.hint !== 'ok' && st.hint !== 'still' && st.tracking === 'detector') { phase = 'position'; okSince = 0; $('count').hidden = true; return; }
+      if (st.hint !== 'ok' && st.hint !== 'still' && st.tracking === 'detector') { phase = 'position'; okSince = 0; $('count').hidden = true; Cam.release('let go: lining up again'); return; }
       if (left <= 0) startScan(now);
       else { $('count').hidden = false; $('count').textContent = String(left); setHint('Hold still. Starting'); }
     } else if (phase === 'scan') {
@@ -206,7 +206,12 @@
     }
   }
 
-  function startCountdown(now) { phase = 'countdown'; phaseAt = now; }
+  // From the countdown on, the camera's exposure and white balance are held still where the phone allows it
+  // (camera.js, hold). HOLD_CAMERA in config.js: 'on' for every scan, 'test' for the test link only, 'off'.
+  function startCountdown(now) {
+    phase = 'countdown'; phaseAt = now;
+    if (cfg.HOLD_CAMERA === 'on' || (cfg.HOLD_CAMERA === 'test' && state.diag)) Cam.hold();
+  }
 
   function startScan(now) {
     phase = 'scan'; phaseAt = now; lostSince = 0;
@@ -346,8 +351,14 @@
         : (res.hr_unconfirmed != null ? Math.round(res.hr_unconfirmed) + ' bpm, not sure enough to show' : 'none')],
       ['Breathing', !res.breathing ? 'not worked out (needs a heart rate first)'
         : res.breathing.ok ? Math.round(res.breathing.rate) + ' a minute, from ' + res.breathing.how
-        : res.breathing.unconfirmed != null ? 'not shown: only ' + res.breathing.unconfirmed_from + ' gave a steady rhythm (' + Math.round(res.breathing.unconfirmed) + ' a minute)'
-        : 'no steady rhythm seen']
+        : res.breathing.not_given === 'two rates' ? 'not shown: two different rhythms were found and neither was clearly the stronger'
+        : res.breathing.not_given === 'rhythm at half the rate' ? 'not shown: a rhythm at half the rate was nearly as clear (slow breathing, or drift)'
+        : res.breathing.unconfirmed != null ? 'not shown: the clearest sign (' + res.breathing.unconfirmed_from + ', ' + Math.round(res.breathing.unconfirmed) + ' a minute) does not stand clear enough of the drift'
+        : 'no steady rhythm seen'],
+      ['Beat timing', !res.ok ? 'not worked out (needs a heart rate first)'
+        : res.hrv ? 'close enough: SDNN' + (res.hrv.rmssd_ms != null ? ', RMSSD and pNN50' : '') + ' and the stress index are measured'
+        : (q.beat_timing_error_ms != null ? 'each beat timed to ' + (q.beat_timing_error_ms > 150 ? 'more than 150' : 'about ' + Math.round(q.beat_timing_error_ms)) + ' ms' : 'beats could not be timed') + '; measuring the variation needs about 20 ms, so usual values are shown as estimates'],
+      ['Camera held still', !meta.camera_hold ? 'not asked for' : meta.camera_hold.kept ? 'yes: ' + meta.camera_hold.asked : 'no' + (meta.camera_hold.note ? ' (' + meta.camera_hold.note + ')' : '')]
     ];
     box.hidden = false;
     box.innerHTML = '<h2>Test link</h2><dl>' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>'; }).join('') + '</dl>';
@@ -470,7 +481,10 @@
       // They are saved whenever they can be worked out, also next to a device reading, so the two can be compared.
       bp_sys_est: m.est.bp_sys, bp_dia_est: m.est.bp_dia, map_est: m.est.map, stroke_volume_est: m.est.stroke_volume_ml,
       cardiac_output_est: m.est.cardiac_output_l, spo2_est: m.est.spo2,
-      breathing_how: res.ok && res.breathing && res.breathing.ok ? res.breathing.how : ''
+      breathing_how: res.ok && res.breathing && res.breathing.ok ? res.breathing.how : '',
+      // usual heartbeat variation for the person's age, sex and heart rate (calc.js typicalVariation): saved with every
+      // reading, next to the measured columns, which stay empty unless the scan itself measured the variation
+      sdnn_est: m.est.sdnn, rmssd_est: m.est.rmssd, pnn50_est: m.est.pnn50, stress_index_est: m.est.stress_index
     };
     var item = {
       values: v,

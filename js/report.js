@@ -11,10 +11,13 @@
  *              its typical range and counted in the summary
  *   worked out body and heart numbers from published formulas on the details typed in; shown as tiles
  *   estimate   blood pressure, mean arterial pressure, oxygen level and breathing rate when no device
- *              reading was typed in. Marked "Estimate", with no typical-range verdict, and not counted
- *              in the summary. The formulas are in calc.js (circulation) and engine.js (oxygenEstimate,
- *              breathingRate), each with what it can and cannot tell. A reading typed in from a device
- *              always takes the place of an estimate. SHOW_ESTIMATES: false in config.js hides them all.
+ *              reading was typed in; and SDNN, RMSSD, pNN50 and the stress index when the scan could not
+ *              time single heartbeats closely enough to measure them (then the usual value for the
+ *              person's age, sex and heart rate is shown). Marked "Estimate", with no typical-range
+ *              verdict, and not counted in the summary. The formulas are in calc.js (circulation,
+ *              typicalVariation) and engine.js (oxygenEstimate, breathingRate), each with what it can and
+ *              cannot tell. A measured reading, or one typed in from a device, always takes the place of
+ *              an estimate. SHOW_ESTIMATES: false in config.js hides them all.
  * A value that is neither measured nor estimated says what is needed to get it.
  */
 window.TwinReport = (function () {
@@ -24,7 +27,9 @@ window.TwinReport = (function () {
     bp: 'Estimate from your heart rate, age, height and weight. Not a measurement, and it does not show high blood pressure. Use a BP monitor for your reading.',
     map: 'Estimate. The formula takes this to be the same for everyone. A BP reading gives your own.',
     spo2: 'Estimate from the red and blue parts of the pulse signal. Not a measurement. Use a pulse oximeter for your reading.',
-    breathing: 'Estimate from the small movement of your face with each breath.'
+    breathing: 'Estimate from the small movement of your face with each breath.',
+    variation: 'Estimate: the usual value for your age, sex and heart rate. Not measured in this scan.',
+    stress: 'Estimate from the usual heartbeat variation for your age, sex and heart rate. Not measured in this scan.'
   };
 
   function has(v) { return v != null && v !== '' && isFinite(v); }
@@ -103,6 +108,7 @@ window.TwinReport = (function () {
     var showEst = cfg.SHOW_ESTIMATES !== false;
     var br = showEst && res && res.ok && res.breathing && res.breathing.ok ? Math.round(res.breathing.rate) : null;
     var circ = calc.circulation(person, showEst ? hr : null);
+    var usual = calc.typicalVariation(person, showEst ? hr : null);      // usual variation for age, sex and heart rate; shown only where the scan measured none
     var o2 = res && res.ok && showEst && res.spo2_estimate ? res.spo2_estimate.value : null;
     var o2Est = has(o2) && o2 >= 94 && o2 <= 100 ? o2 : null;       // outside this the formula has most likely failed
     var clearer = 'Needs a clearer signal. Scan again in good light, sitting still.';
@@ -152,18 +158,25 @@ window.TwinReport = (function () {
         : estimate('Oxygen level', 'How much oxygen the blood is carrying (SpO2).', [{ value: o2Est }], '%', EST.spo2, '')
     ];
 
+    var gotRmssd = !!(hrv && hrv.rmssd_ms != null), gotPnn = !!(hrv && hrv.pnn50_pct != null);
     var cardio = [
-      banded('SDNN', 'How much the time between heartbeats varies. Reflects the balance between stress and recovery.',
-        hrv ? Math.round(hrv.sdnn_ms) : null, 'ms', BANDS.sdnn, '32 to 93 ms', { missing: hrvMissing }),
-      banded('RMSSD', 'Change from one heartbeat to the next. Reflects how well the body recovers.',
-        hrv && hrv.rmssd_ms != null ? Math.round(hrv.rmssd_ms) : null, 'ms', BANDS.rmssd, '19 to 75 ms', { missing: hrvMissing }),
+      hrv || !has(usual.sdnn_ms)
+        ? banded('SDNN', 'How much the time between heartbeats varies. Reflects the balance between stress and recovery.',
+          hrv ? Math.round(hrv.sdnn_ms) : null, 'ms', BANDS.sdnn, '32 to 93 ms', { missing: hrvMissing })
+        : estimate('SDNN', 'How much the time between heartbeats varies. Reflects the balance between stress and recovery.', [{ value: usual.sdnn_ms }], 'ms', EST.variation, hrvMissing),
+      gotRmssd || !has(usual.rmssd_ms)
+        ? banded('RMSSD', 'Change from one heartbeat to the next. Reflects how well the body recovers.',
+          gotRmssd ? Math.round(hrv.rmssd_ms) : null, 'ms', BANDS.rmssd, '19 to 75 ms', { missing: hrvMissing })
+        : estimate('RMSSD', 'Change from one heartbeat to the next. Reflects how well the body recovers.', [{ value: usual.rmssd_ms }], 'ms', EST.variation, hrvMissing),
       banded('Heart utilisation', 'Resting heart rate as a share of the maximum heart rate.',
         heart.heart_use_pct, '%', BANDS.heart_use, '33% to 55% at rest', { missing: clearer }),
       has(map) || !has(circ.map)
         ? banded('Mean arterial pressure', 'Average pressure in the arteries through one heartbeat.',
           map, 'mmHg', BANDS.map, '70 to 100 mmHg', { source: 'From the BP reading', missing: 'Needs a blood pressure reading.' })
         : estimate('Mean arterial pressure', 'Average pressure in the arteries through one heartbeat.', [{ value: circ.map }], 'mmHg', EST.map, ''),
-      tile('pNN50', 'Share of neighbouring heartbeats that differ by more than 50 ms.', hrv && hrv.pnn50_pct != null ? Math.round(hrv.pnn50_pct) : null, '%', { missing: hrvMissing }),
+      gotPnn || !has(usual.pnn50_pct)
+        ? tile('pNN50', 'Share of neighbouring heartbeats that differ by more than 50 ms.', gotPnn ? Math.round(hrv.pnn50_pct) : null, '%', { missing: hrvMissing })
+        : estimate('pNN50', 'Share of neighbouring heartbeats that differ by more than 50 ms.', [{ value: usual.pnn50_pct }], '%', EST.variation, hrvMissing),
       tile('VO2 max', 'Estimated fitness level, from resting and maximum heart rate.', heart.vo2_max, 'ml/kg/min', { missing: clearer }),
       tile('Cardiac output', 'Estimated blood pumped by the heart in a minute, from heart rate, age and body size.', circ.cardiac_output_l, 'L/min',
         { missing: hr ? 'The formula does not cover this heart rate, age and body size.' : clearer }),
@@ -175,9 +188,11 @@ window.TwinReport = (function () {
     ];
 
     var level = hrv ? hrv.stress_level : null;
+    var stressAbout = 'From how much the time between heartbeats varies. A lower number means a calmer state.';
     var stress = [
-      banded('Stress index', 'Read from the pattern of the heartbeats. A lower number means a calmer state.',
-        hrv ? Math.round(hrv.stress_index) : null, '', BANDS.stress, '50 to 150 is normal', { badge: level, tip: level ? STRESS_TIP[level] : '', missing: hrvMissing })
+      hrv || !has(usual.stress_index)
+        ? banded('Stress index', stressAbout, hrv ? Math.round(hrv.stress_index) : null, '', BANDS.stress, '50 to 150 is normal', { badge: level, tip: level ? STRESS_TIP[level] : '', missing: hrvMissing })
+        : estimate('Stress index', stressAbout, [{ value: usual.stress_index }], '', EST.stress, hrvMissing)
     ];
 
     var bodyRows = [
@@ -197,8 +212,10 @@ window.TwinReport = (function () {
 
     var sections = [
       { id: 'vitals', title: 'Key vitals', note: showEst ? 'Heart rate is read by the scan. Readings marked Estimate are worked out, not measured.' : 'Heart rate is read by the scan.', rows: vitals },
-      { id: 'heart', title: 'Heart', note: 'Variation readings come from the scan. The others are worked out from your heart rate, age and body size.', rows: cardio },
-      { id: 'stress', title: 'Stress', note: 'Read from the pattern of your heartbeats during the scan.', rows: stress },
+      { id: 'heart', title: 'Heart', note: (hrv && gotRmssd && gotPnn) || !has(usual.sdnn_ms) ? 'Variation readings come from the scan. The others are worked out from your heart rate, age and body size.'
+        : 'Readings marked Estimate are usual values, not measured. The others are worked out from your heart rate, age and body size.', rows: cardio },
+      { id: 'stress', title: 'Stress', note: hrv || !has(usual.stress_index) ? 'Read from the pattern of your heartbeats during the scan.'
+        : 'An estimate this time. A measurement needs a very clear pulse signal: bright, even light, with the phone or computer resting on a table.', rows: stress },
       { id: 'body', title: 'Body', note: 'Worked out from the height, weight, waist, age and sex you entered.', rows: bodyRows }
     ];
     var inRange = 0, counted = 0;
@@ -207,7 +224,8 @@ window.TwinReport = (function () {
     return { sections: sections, summary: { inRange: inRange, counted: counted },
       flat: { hr: hr, breathing: br, hrv: hrv, body: body, heart: heart, map: map,
         // the estimates, kept apart from device readings all the way to the sheet
-        est: { bp_sys: circ.bp_sys, bp_dia: circ.bp_dia, map: circ.map, cardiac_output_l: circ.cardiac_output_l, stroke_volume_ml: circ.stroke_volume_ml, spo2: o2Est } } };
+        est: { bp_sys: circ.bp_sys, bp_dia: circ.bp_dia, map: circ.map, cardiac_output_l: circ.cardiac_output_l, stroke_volume_ml: circ.stroke_volume_ml, spo2: o2Est,
+          sdnn: usual.sdnn_ms, rmssd: usual.rmssd_ms, pnn50: usual.pnn50_pct, stress_index: usual.stress_index } } };
   }
 
   // ---------------------------------------------------------------- on screen

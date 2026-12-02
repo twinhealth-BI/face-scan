@@ -28,9 +28,9 @@ device ("hold the phone", "tilt the screen") change to match.
 | Reading | Where it comes from |
 |---|---|
 | Heart rate | Measured by the scan (colour of the skin of the forehead, cheeks and chin) |
-| Breathing rate | Read by the scan from the small movement of the face with each breath. Marked "Estimate" until it has been checked against counted breaths |
-| SDNN, stress index | Measured by the scan, shown only when beat timing is steady enough |
-| RMSSD, pNN50 | Measured by the scan, shown only on a very clean signal |
+| Breathing rate | Read by the scan from the small movement of the face with each breath, and counted. Marked "Estimate" until it has been checked against counted breaths |
+| SDNN, stress index | Measured by the scan when single heartbeats can be timed closely enough. Otherwise the usual value for the person's age, sex and heart rate, marked "Estimate" (see Estimates by formula) |
+| RMSSD, pNN50 | The same; measured only on a very clean signal |
 | Max, target and reserve heart rate, heart utilisation, VO2 max | Worked out from heart rate and age |
 | BMI, waist-to-height, ABSI, body fat, lean mass, body water, blood volume, ideal weight, resting energy | Worked out from the details typed in |
 | Blood pressure, oxygen level, mean arterial pressure | From a device when typed in. Otherwise worked out by formula and marked "Estimate". The scan does not measure them (see Estimates by formula) |
@@ -47,6 +47,8 @@ Every formula is written out in words in `js/calc.js`, and the ranges behind the
 Blood pressure, mean arterial pressure, cardiac output, stroke volume and oxygen level are not
 measured by the scan. They are worked out by formula so the report is complete, and they are marked
 as estimates. A reading typed in from a BP monitor or pulse oximeter always takes their place.
+SDNN, RMSSD, pNN50 and the stress index are measured when the scan allows it; when it does not, the
+usual value for the person is shown, also marked as an estimate.
 `SHOW_ESTIMATES: false` in `js/config.js` hides all of them, and the breathing rate estimate.
 
 **Blood pressure, stroke volume, cardiac output** (`js/calc.js`, `circulation`). From the heart rate
@@ -90,13 +92,90 @@ kept only when it lies between 94 and 100. On 380 synthetic scans it gave 93 to 
 whatever the true level, and on test videos made with a red-to-blue ratio that should give 97 it gave
 95 or 96. It cannot show a low oxygen level.
 
-**Breathing rate** (`js/engine.js`, `breathingRate`) is read from the scan itself, not from a formula:
-the face comes nearer and moves away with each breath (seen as a change of its size), the head rises
-and falls, the brightness of the face drifts, and the heartbeat gaps lengthen and shorten. A rate is
-given when two of these signs show the same steady rhythm within 1.5 a minute. Checks so far: 250
-synthetic scans with a known rate of 10 to 23 a minute: given for 206, average error 0.1, none more
-than 2 off. Fifteen realistic test videos, where slow head drift is far stronger than the breathing
-movement: not given. The first real scan (2026-12-02): face size and brightness both at 21 a minute.
+**Heartbeat variation and stress index** (`js/calc.js`, `typicalVariation`). Measuring SDNN, RMSSD,
+pNN50 and the stress index needs every single heartbeat timed to about 20 ms. The real scans so far
+timed a beat to about 100 ms (see Accuracy on test scans), so on such scans the page shows the usual
+value for the person: the middle value of healthy people of the same age and sex, moved to the heart
+rate the scan read. Source: van den Berg and others, "Normal values of corrected heart-rate
+variability in 10-second electrocardiograms for all ages", Frontiers in Physiology 2018, 13,943
+people without heart disease, high blood pressure or diabetes
+([full text](https://pmc.ncbi.nlm.nih.gov/articles/PMC5934689)).
+
+| Value | How it is worked out |
+|---|---|
+| SDNN (ms) | middle value at 60 beats a minute for the age and sex × e to the power (−0.02263 × (heart rate − 60)) |
+| RMSSD (ms) | middle value at 60 beats a minute for the age and sex × e to the power (−0.03243 × (heart rate − 60)) |
+| pNN50 (%) | share of beat-to-beat changes above 50 ms, when the changes follow the bell curve with that RMSSD |
+| Stress index | Baevsky's index when the heartbeat gaps follow the bell curve with that SDNN: (percent of the gaps within 25 ms of the average gap) ÷ (2 × average gap in seconds × (longest gap − shortest gap, in seconds)) |
+
+The middle values at 60 beats a minute are the paper's, by age group and sex (SDNN of men: 60.7 ms
+at 16 to 19 years, 37.5 at 30 to 39, 24.4 at 50 to 59, 17.8 at 70 to 79); the table is in
+`js/calc.js`. What these estimates can and cannot tell (`node tests/test_calc.js` checks them):
+
+- They say what is usual for such a person, not how this person's heart behaved during the scan.
+  People of the same age, sex and heart rate differ widely: in the paper, SDNN of men aged 30 to 39
+  runs from 11 to 129 ms around the middle value of 37.5.
+- A higher heart rate or a higher age gives lower values and a higher stress index, for everyone. So
+  no stress level (low, normal, elevated, high) is shown with the estimate.
+- The paper used 10-second recordings lying down. Over a whole minute SDNN is usually somewhat higher.
+- Example, a man of 39 with a heart rate of 74: SDNN 25 ms, RMSSD 22 ms, pNN50 2%, stress index 349.
+  For scale: an Aurae report of the same person on another day, at a heart rate of 53, shows SDNN
+  91 ms, RMSSD 74 ms and pNN50 44%, where the usual values at that heart rate are 41 ms, 44 ms and
+  26%. Which is nearer the truth for him can only be told with a chest strap or an ECG.
+- The sheet keeps them in their own columns ("usual value estimate"), filled on every scan with a
+  heart rate, so they can be compared with measured values when there are some.
+
+**Breathing rate** (`js/engine.js`, breathing) is read from the scan itself, not from a formula.
+With each breath the face comes a little nearer and moves away again (its size changes by a few
+hundredths of a percent), the head rises and falls, the brightness of the face shifts, and the
+heartbeat gaps lengthen and shorten. Each of these four signs is judged against its own drift: how
+many times stronger is the movement at one pace than a straight line through the movement at all
+paces says drift alone would be there? A rate between 9.5 and 30 a minute is given when
+
+- the face size shows a rhythm at least 6.3 times above its drift, and at least 3.1 times in the
+  first two thirds and in the last two thirds of the scan (it must hold through the scan), or
+- two signs show the same rhythm, each at least 5 times above its drift (2.5 times in both parts),
+  and one of them is a movement of the head.
+
+In both cases the rhythm must also be at least 3 times stronger than the movement at the paces right
+beside it, which guards against drift that a straight line does not describe.
+
+The rate shown is the number of breaths counted on that rhythm over the scan, which is what a person
+counting would get, also when the breaths are not all the same length.
+
+Checks on made-up signs with drift of the size measured on the real scans
+(`node tests/breath_bench.js js/engine.js`):
+
+| Case | Scans | Rate given | Of the rates given |
+|---|---|---|---|
+| No breathing in any sign, drift only | 20,000 | 0.23% | all made up |
+| No breathing, drift with sudden shifts of posture | 20,000 | 0.18% | all made up |
+| No breathing, face size swaying around one pace of its own | 20,000 | 5.5% | all made up |
+| Breathing, breaths very even (3% apart in length) | 6,000 | 74% | middle error 0.3; none more than 2 off |
+| Breathing as usual at rest (breaths 12% apart) | 6,000 | 52% | middle error 0.3; 0.3% more than 2 off |
+| Breathing uneven (breaths 20% apart) | 6,000 | 24% | middle error 0.4; 2.2% more than 2 off |
+| Slow breathing, 6 to 9.5 a minute | 6,000 | 4.4% | below the range that is read |
+
+What that means:
+
+- Where the breathing cannot be seen, about 2 scans in 1,000 still get a rate. The weak spot is a
+  head or hand that sways at one steady pace of its own: that looks like breathing.
+- About half of the people breathing as usual get a rate. How many really do depends on how far the
+  face moves with a breath, which is known from two real scans of one person only. The others see
+  "No steady breathing rhythm was seen in this scan".
+- Breathing slower than 9.5 a minute is not read.
+- Real scans (2026-12-02, one person): on the phone 22 a minute, from the face size alone (17 times
+  above its drift); on the laptop 21, from the face size (30 times) and the brightness (14 times).
+  An Aurae report of the same person on another day shows 20.
+- On the 15 realistic test videos, where slow head drift is far stronger than the breathing
+  movement, a rate was given for 2 of the 10 with a heart rate: 15.7 and 15.5 a minute, where the true
+  rate was 16.2.
+- The first rule tried in version 2.2 judged a rhythm against the movement right beside it only, took
+  sideways movement of the head as a fifth sign, and read the rate off the strongest rhythm. On
+  1,200 made-up scans with no breathing it gave a made-up rate in 29 (2.4%), and it found fewer of
+  the real ones, so it was replaced before release. (Sideways movement showed a clear rhythm at 29 a
+  minute on the real phone scan that was not the breathing.)
+
 It stays marked as an estimate until real scans have been checked against counted breaths.
 
 **Checking the estimates against devices.** The sheet keeps each estimate in its own column, next to
@@ -116,7 +195,9 @@ A heartbeat changes the colour of facial skin by a few hundredths of one percent
    skin, and deals the rest into three separate sets of skin (`js/engine.js`);
 4. reads the pulse three ways on each set, follows the heart rate through the scan in 20-second
    windows, and shows a reading only when two of the three ways and two of the three sets agree and
-   the rate stands clear of every other candidate. Otherwise the person is asked to scan again.
+   the rate stands clear of every other candidate. A rate at the very edge of the range searched (42
+   to 190 beats a minute) is not shown: the rhythm may lie outside the range. Otherwise the person is
+   asked to scan again.
 
 Changes of room light and camera exposure move the colour of the background as well as the skin, so
 the part of the skin colour that moves with the background is taken out first. That only works well
@@ -143,6 +224,26 @@ so the 85 is not yet checked against a device. Two things were learned and chang
   A second reading with 30-second windows made it firm (16 in 16), but on made-up scans with no pulse
   it let wrong readings through (1 in 2,300, and 9 in 500 with strong movement), so it is not used.
 
+**Real scans with version 2.1** (2026-12-02, an Android phone held in the hand, all 36 cells saved):
+heart rate 74, signal Good, but breathing rate, SDNN, RMSSD, pNN50 and the stress index were blank.
+The saved scan, and the laptop scan before it, showed why. Version 2.2 was built from them:
+
+- Single heartbeats could be timed to about 100 ms only: two separate patches of skin placed the same
+  beat 100 to 190 ms apart. Measuring the variation needs about 20 ms, which at this camera noise
+  takes a pulse about ten times clearer (0.5% of the skin level, against 0.05% on these scans). Taken
+  straight from such beat times, SDNN and RMSSD would have read 110 to 120 ms and 180 to 190 ms, all
+  of it timing error. Version 2.2 shows the usual value for the person, marked as an estimate (see
+  Estimates by formula), and measures only when the timing is shown to be close enough.
+- Every missing frame was treated as a hole in the signal. Phones and laptops miss a frame about
+  twice a second, so four fifths of every real scan was left out of the beat timing. Now only holes
+  of 150 ms or more are left out.
+- The breathing showed in the size of the face only (22 a minute), and the rule of version 2.1 wanted
+  two signs to agree. The new rule is under Estimates by formula.
+- The camera kept adjusting its exposure and white balance through the scan, which adds colour noise
+  shared by all the skin. With `&diag` the page now asks the camera to hold both from the countdown
+  on, where the browser allows it (`HOLD_CAMERA` in `js/config.js`). Whether that helps on real
+  phones is not yet known, so it is on for the test link only.
+
 **Realistic test videos.** A face picture moved, lit and filmed with the noise measured on the real
 scans (`tests/make_test_video.py`), with a pulse of known rate and size, as a laptop, a steady phone
 and a shaky phone.
@@ -165,11 +266,13 @@ and no wrong number. These figures are from `tests/run_video.js` (capture and en
 file). Run through the whole page in a browser (`tests/e2e.js`), the two 0.08% videos read 65.1 and
 89.8, and the first 0.06% laptop video came out just under the line: no reading, closest rate 72.
 
-**Scans with no pulse at all.** None of 2,300 made-up scans with no pulse (`tests/signal_bench.js`)
-got a reading, and none of three test videos with no pulse (laptop, steady phone, shaky phone). With
-movement three times as strong as on the test videos, 2 of 500 scans with no pulse did get a reading.
-Steady, rhythmic movement is the weak spot that is left; the plan is to take the measured movement of
-the face out of the colour signal.
+**Scans with no pulse at all.** Of 3,500 made-up scans with no pulse (`tests/signal_bench.js`), one
+got a reading under the rule of version 2.1: a heart rate of 190, the top of the range searched, from
+a rhythm that lay just outside the range. Since version 2.2 a rate at the edge of the range is not
+shown, and none of the 3,500 gets a reading. None of three test videos with no pulse did (laptop,
+steady phone, shaky phone). With movement three times as strong as on the test videos, 5 of 1,000
+scans with no pulse did get a reading. Steady, rhythmic movement is the weak spot that is left; the
+plan is to take the measured movement of the face out of the colour signal.
 
 **Made-up scans with a weak pulse** (`tests/signal_bench.js`, 100 scans at each size):
 
@@ -187,15 +290,31 @@ In 65 of the 80 scans with a 0.06% pulse that got no reading, the closest rate t
 within 3 bpm of the true one: it was right but could not be sure. Making it surer at this pulse size is
 the next step, and needs full scans of real faces (`&diag`, see below).
 
-**Earlier test set** (synthetic videos with a strong pulse, three-box format, 250 of the 1,000). Taken
-from the uncompressed videos: a heart rate was given for 238, all within 1.1 bpm; SDNN for 56 scans
-with an average error of 2.6 ms. Taken from the same videos after video compression, which removes
-much of the pulse: a heart rate for 122, all within 1.7 bpm. (The page reads the camera directly, with
-no video compression in between.)
+**Earlier test set** (1,000 synthetic videos with a strong pulse and known heartbeats, three-box
+format, taken from the uncompressed videos; `tests/run_engine.js`). A heart rate was given for 956,
+954 of them within 2 bpm, the worst 4.8 off. A breathing rate was given for 847, all within 2 a minute
+of the true rate (these videos show the breathing as a rise and fall of the head, far clearer than on
+a real face). Taken from 250 of the same videos after video compression, which removes much of the
+pulse, a heart rate was given for 122, all within 1.7 bpm. (The page reads the camera directly, with no video compression in between.)
 
-Raw readings of SDNN and RMSSD from a camera come out too high, because every small error in timing a
-beat adds to them. The engine takes that added amount off and shows the reading only when what is
-left can be trusted; with a weak pulse they are shown as "Not available".
+**SDNN, RMSSD, pNN50 and the stress index, when measured.** Taken straight from the beat times of a
+camera they come out too high, because every small error in timing a beat adds to them. The engine
+takes that added amount off, in two separate ways, and shows a reading only when what is left can be
+trusted: the expected error of SDNN is 5 ms or less and two separate patches of skin time the same
+beats to within 20 ms of each other; for RMSSD and pNN50 the expected error is 4 ms or less and the
+two patches are within 10 ms. Otherwise the usual value is shown as an estimate.
+
+| Scans | SDNN measured | How close | RMSSD measured | How close |
+|---|---|---|---|---|
+| 1,000 synthetic videos (956 with a heart rate) | 271 | half within 2 ms, 9 in 10 within 5, worst 13 | 10 | worst 5 ms |
+| Made-up scans, pulse 0.2% of skin level (150) | 0 | | 0 | |
+| Made-up scans, pulse 0.3% (150) | 1 | 6 ms off | 0 | |
+| Made-up scans, pulse 0.5% (300) | 113 | half within 2 ms, worst 8 | 0 | |
+| Made-up scans, pulse 0.8% (300) | 269 | half within 1 ms, worst 7 | 14 | half within 2 ms, worst 8 |
+
+(`node tests/signal_bench.js js/engine.js --n 300 --A 0.5,0.8 --broad`.) On the synthetic videos the
+stress level matched the true one in 228 of 271 scans and was never more than one level away. The
+real scans so far had a pulse of about 0.05%, a tenth of what the first measured readings need.
 
 ## Where the data goes
 
@@ -203,13 +322,13 @@ Google Sheet "Twin Face Scan":
 
 | Tab | What it holds |
 |---|---|
-| Scans | One row per scan attempt, with or without a reading (84 columns) |
+| Scans | One row per scan attempt, with or without a reading (88 columns) |
 | Accuracy check | Counts, reasons for no reading, scan heart rate against device pulse, formula estimates against device readings |
 | Column guide | What every column holds and how it is worked out |
 | Raw data | Exactly what the page sent, including the colour signal, so any reading can be worked out again |
 
-Formula estimates have their own block of columns at the end of the Scans tab, each headed
-"formula estimate", so they are never mixed with device readings.
+Estimates have their own block of columns at the end of the Scans tab, each headed "formula
+estimate" or "usual value estimate", so they are never mixed with measured or device readings.
 
 How a scan travels: the page sends it through a Google Form that members never see. The form writes
 into the Raw data tab, and the script inside the sheet (`backend/Code.gs`) checks it and adds the row
@@ -236,7 +355,7 @@ with that Scan ID (and without `"what":"cells"`), order them by `part`, and join
 | `js/camera.js` | Camera, face finding, reading the face window for every frame |
 | `js/track.js` | Keeping 36 skin cells on the same skin, to a small part of a pixel |
 | `js/engine.js` | Which cells count, heart rate, beat timing, variation readings, quality grade, breathing rate, oxygen estimate |
-| `js/calc.js` | Body and heart calculations, and the formula estimates of blood pressure and cardiac output |
+| `js/calc.js` | Body and heart calculations, the formula estimates of blood pressure and cardiac output, and the usual heartbeat variation for age, sex and heart rate |
 | `js/report.js` | Results screen and PDF report |
 | `js/store.js` | Sending a scan to the sheet |
 | `js/app.js` | The flow from details to results |
@@ -253,13 +372,18 @@ with that Scan ID (and without `"what":"cells"`), order them by `part`, and join
   the sheet's script editor (Extensions > Apps Script), run `setup`, and send a value with the same
   key from `saveToSheet` in `js/app.js`.
 - Range bars: `BANDS` in `js/report.js`.
+- Estimates on or off: `SHOW_ESTIMATES` in `js/config.js`.
+- Holding the camera's exposure and white balance during the scan: `HOLD_CAMERA` in `js/config.js`
+  (`'test'` = only with `&diag`, `'on'` = for everyone, `'off'`).
 
 ## Checks
 
 ```
 node tests/test_backend.js      sheet script: tabs, typed rows, no formulas from typed text, no double rows
-node tests/test_calc.js         body and heart calculations and the formula estimates against a sample report
+node tests/test_calc.js         body and heart calculations and the formula estimates against a sample report; usual heartbeat variation against the published table
 node tests/signal_bench.js js/engine.js --n 300 --A 0,0.06,0.1      engine on made-up cell signals: none shown without a pulse, how many with a weak one
+node tests/signal_bench.js js/engine.js --n 300 --A 0.5,0.8 --broad      the same with a strong pulse: when SDNN and RMSSD are measured, and how close
+node tests/breath_bench.js js/engine.js      breathing rate on made-up signs: how often a rate is given without breathing, how often and how close with it
 python3 tests/make_test_video.py <folder> <name> --picture face.png --kind mac --hr 72 --pulse 0.06      a realistic test video with a known pulse
 node tests/run_video.js <folder> <name>                  capture and engine on such a video
 node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder>     whole page in a browser with the video as the camera (NO_DEVICE=1 in front: no device readings typed in, so the estimates show)

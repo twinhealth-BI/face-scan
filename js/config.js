@@ -11,12 +11,16 @@
  *                    so a scan travels as several deliveries: the record first, then the signal in pieces.
  */
 window.TWIN_CONFIG = {
-  PAGE_VERSION: 'twin-face-scan-2.1',
+  PAGE_VERSION: 'twin-face-scan-2.2',
   SCAN_SECONDS: 60,
-  // Estimates by formula (blood pressure, mean arterial pressure, oxygen level, cardiac output, stroke volume)
-  // and the breathing rate estimate. true = shown on the results screen and the PDF, marked "Estimate".
-  // false = left out, and those readings say that a device is needed. They are not measurements either way.
+  // Estimates: blood pressure, mean arterial pressure, oxygen level, cardiac output and stroke volume by formula,
+  // the breathing rate, and the usual values of SDNN, RMSSD, pNN50 and the stress index when the scan could not
+  // measure them. true = shown on the results screen and the PDF, marked "Estimate".
+  // false = left out, and those readings say what is needed to get them. They are not measurements either way.
   SHOW_ESTIMATES: true,
+  // Hold the camera's exposure and white balance still during the scan, where the phone allows it (camera.js, hold).
+  // 'test' = only on the test link (...&diag), until it has been checked on real phones; 'on' = every scan; 'off' = never.
+  HOLD_CAMERA: 'test',
 
   FORM_ACTION: 'https://docs.google.com/forms/d/e/1FAIpQLSfCImh_FMLhWmSl3ZcliU76JvAjFCnthQINvVoziipgSVl98A/formResponse',
   ENTRY: { record: 'entry.1263414640', details: 'entry.1546343863', signal: 'entry.713392988' },

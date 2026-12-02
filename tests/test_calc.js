@@ -3,6 +3,8 @@
 // Blood volume is expected to differ: this page uses the Nadler formula, the sample uses another one.
 // The formula estimates (calc.js, circulation) are checked against the same report: its systolic 114 is what
 // the formula gives; its cardiac output 8.6 is twice what the formula gives; its diastolic 74 is 6 higher.
+// The usual heartbeat variation (calc.js, typicalVariation) is checked against the published table it is
+// taken from, against values worked out by hand, and for the direction it moves with age and heart rate.
 //
 // Run: node tests/test_calc.js
 const c = require('../js/calc.js');
@@ -40,4 +42,36 @@ console.log('Formula estimates over heart rate 45 to 120, age 20 to 80, 45 to 12
 if (hi[0] >= 140) { console.log('UNEXPECTED: the formula gave a systolic estimate of 140 or more'); bad++; }
 const out = c.circulation({ age: 70, height_cm: 150, weight_kg: 50 }, 110);
 if (out.bp_sys != null) { console.log('UNEXPECTED: an estimate where the stroke volume is out of range'); bad++; }
+
+// Usual heartbeat variation for age, sex and heart rate (van den Berg and others 2018; not a measurement).
+function expect(what, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++;
+  console.log((ok ? 'ok      ' : 'WRONG   ') + what + ': ' + JSON.stringify(got) + (ok ? '' : '   expected ' + JSON.stringify(want)));
+}
+const tv = (age, sex, hr) => c.typicalVariation({ age: age, sex: sex }, hr);
+console.log('Usual heartbeat variation');
+// at a heart rate of 60 and the middle age of a group, the published middle values come back (rounded to whole ms)
+expect('man 35, heart rate 60: SDNN, RMSSD (table 37.5, 37.7)', [tv(35, 'Male', 60).sdnn_ms, tv(35, 'Male', 60).rmssd_ms], [38, 38]);
+expect('woman 25, heart rate 60: SDNN, RMSSD (table 56.0, 63.7)', [tv(25, 'Female', 60).sdnn_ms, tv(25, 'Female', 60).rmssd_ms], [56, 64]);
+expect('man 65, heart rate 60: SDNN, RMSSD (table 20.4, 20.7)', [tv(65, 'Male', 60).sdnn_ms, tv(65, 'Male', 60).rmssd_ms], [20, 21]);
+// worked out by hand: man of 39 at 74 beats. SDNN at 60 between the groups 35 (37.5) and 45 (30.4) = 34.5, times
+// e to the power (-0.02263 x 14) = 0.728, gives 25.1; RMSSD 34.4 x 0.635 = 21.8; share of changes above 50 ms = 2.2%;
+// stress index = 68.0 divided by (2 x 0.811 x 0.120) = 349
+expect('man 39, heart rate 74 (by hand 25, 22, 2, 349)', tv(39, 'Male', 74), { sdnn_ms: 25, rmssd_ms: 22, pnn50_pct: 2, stress_index: 349 });
+expect('man 39, heart rate 85', tv(39, 'Male', 85), { sdnn_ms: 20, rmssd_ms: 15, pnn50_pct: 0, stress_index: 592 });
+// no value outside heart rates of 35 to 150, or without an age
+expect('heart rate 30: no value', tv(39, 'Male', 30).sdnn_ms, null);
+expect('heart rate 160: no value', tv(39, 'Male', 160).stress_index, null);
+expect('no age: no value', c.typicalVariation({ sex: 'Male' }, 70).sdnn_ms, null);
+expect('no heart rate: no value', tv(39, 'Male', null).rmssd_ms, null);
+// direction: older or faster heart gives less variation and a higher stress index; another sex lies between the two
+let order = 0, cases = 0;
+for (const sex of ['Male', 'Female', 'Other']) for (let a = 18; a <= 85; a += 1) for (let hr = 40; hr <= 140; hr += 5) {
+  const x = c.typicalVariation({ age: a, sex: sex }, hr), older = c.typicalVariation({ age: a + 5, sex: sex }, hr), faster = c.typicalVariation({ age: a, sex: sex }, hr + 5); cases++;
+  if (!(older.sdnn_ms <= x.sdnn_ms && older.rmssd_ms <= x.rmssd_ms && faster.sdnn_ms <= x.sdnn_ms && faster.rmssd_ms <= x.rmssd_ms && faster.stress_index >= x.stress_index && x.pnn50_pct >= 0 && x.pnn50_pct <= 100)) order++;
+  if (sex === 'Other') { const m = c.typicalVariation({ age: a, sex: 'Male' }, hr), f2 = c.typicalVariation({ age: a, sex: 'Female' }, hr); if (!(x.sdnn_ms >= Math.min(m.sdnn_ms, f2.sdnn_ms) && x.sdnn_ms <= Math.max(m.sdnn_ms, f2.sdnn_ms))) order++; }
+}
+expect('older or faster never gives more variation, over ' + cases + ' cases: cases out of order', order, 0);
+const span = [tv(18, 'Female', 40), tv(85, 'Male', 140)];
+console.log('Span: woman 18 at heart rate 40 ' + JSON.stringify(span[0]) + ' | man 85 at heart rate 140 ' + JSON.stringify(span[1]));
 process.exit(bad ? 1 : 0);

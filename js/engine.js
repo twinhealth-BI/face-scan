@@ -35,7 +35,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var VERSION = 'twin-pulse-2.1';
+  var VERSION = 'twin-pulse-2.2';
   var FS = 30;                     // samples a second after resampling
   var HR_MIN = 42, HR_MAX = 190;   // heart rates searched, beats a minute
   // 20 s: twice as long as in version 1. A weak pulse stands twice as far above the noise in a window
@@ -772,12 +772,16 @@
     var hrLo = Math.min.apply(null, used.map(function (q) { return hrT[q]; }));
     var hrHi = Math.max.apply(null, used.map(function (q) { return hrT[q]; }));
     // Samples trusted for timing single beats: usable signal, not within 2 s of either end of the scan
-    // (the filter has nothing to lean on there), and not within 0.4 s of a dropped frame (the pulse wave
-    // is filled in across the hole, which shifts the beats next to it; the forehead and the cheeks share that error).
-    var timingOk = new Uint8Array(valid), endGuard = Math.round(2 * FS), gapGuard = Math.round(0.4 * FS);
+    // (the filter has nothing to lean on there), and not within 0.3 s of a hole of 150 ms or more in the frames.
+    // (The pulse wave is filled in across a hole by a straight line. Across one missing frame that is off by
+    // 3% of the height of the wave at most, which moves a beat by about 1 ms; across 150 ms it is off by 20%.
+    // Up to version 2.1 every single missing frame was treated as a hole. Real phones and computers miss a
+    // frame about twice a second, so four fifths of every real scan was left out and no variation reading
+    // could be made.)
+    var timingOk = new Uint8Array(valid), endGuard = Math.round(2 * FS), gapGuard = Math.round(0.3 * FS), HOLE = Math.max(150, 2.6 * medGap);
     for (i = 0; i < Math.min(N, endGuard); i++) { timingOk[i] = 0; timingOk[N - 1 - i] = 0; }
     for (i = 1; i < n; i++) {
-      if (t[i] - t[i - 1] > 1.6 * medGap) {
+      if (t[i] - t[i - 1] >= HOLE) {
         var g0 = Math.floor((t[i - 1] - t[0]) / 1000 * FS) - gapGuard, g1 = Math.ceil((t[i] - t[0]) / 1000 * FS) + gapGuard;
         for (k = Math.max(0, g0); k <= Math.min(N - 1, g1); k++) timingOk[k] = 0;
       }
@@ -826,6 +830,7 @@
       areas_agree: areaAgree, areas_used: usable.length,
       beat_gap_bpm: beatGap == null ? null : round1(beatGap),
       beat_timing_error_ms: tn ? round1(tn.sigma_ms) : null,   // typical error in timing one beat, from the noise next to the pulse
+      at_edge: false,                           // true when the rate found sits at the edge of the range searched (then no reading is given)
       vote_pos: round1(vote.POS * 100) / 100, vote_chrom: round1(vote.CHROM * 100) / 100, vote_green: round1(vote[THIRD] * 100) / 100      // the third reading (the least-noise mix; the name is kept from version 1)
     };
     // When is a reading shown? Three things must hold together:
@@ -833,18 +838,23 @@
     //      (1.6 or more = High, 1.3 or more = Medium)
     //   2. at least 2 of the 3 separate sets of skin find the same rate on their own
     //   3. at least 2 of the 3 ways of reading the pulse find it too
-    // How these numbers were set (tests/signal_bench.js): 2,300 made-up scans with camera noise and movement
-    // of the size measured on real devices, but with no pulse at all, gave no reading under this rule; the
-    // nearest came to a margin of 1.18. Made-up scans with a weak pulse that passed the rule were all
-    // within 3 bpm of the true rate.
+    // How these numbers were set (tests/signal_bench.js): 3,500 made-up scans with camera noise and movement
+    // of the size measured on real devices, but with no pulse at all, gave one reading under these three
+    // (190, at the top edge of the range; see atEdge below, which now holds it back). Made-up scans with a
+    // weak pulse that passed the rule were all within 3 bpm of the true rate.
     // Low = no reading is given; the person is asked to scan again.
+    // A rate at the very edge of the range searched (within 2 beats of 42 or of 190) is not taken either: the
+    // rhythm may lie outside the range, with only its skirt reaching in. One of 3,500 made-up scans with no
+    // pulse got a reading of 190 that way in version 2.1.
+    var atEdge = hrSpec <= HR_MIN + 2 || hrSpec >= HR_MAX - 2;
     var beatsTimed = !!(tn && tn.sigma_ms <= 60);
     // Counting beats is a further check on the rate, but only when single beats can be timed (to 60 ms or
     // better): with a weak pulse the count is noise, and the followed rate stands on its own.
     var grade = 'Low', gapOk = beatGap == null || !beatsTimed || beatGap <= 4;
+    res.quality.at_edge = atEdge;
     var setsNeeded = Math.min(2, usable.length);
-    if (margin >= (opts.marginHigh || 1.6) && areaAgree >= setsNeeded && votes >= 2 && gapOk) grade = 'High';
-    else if (margin >= (opts.marginMedium || 1.3) && areaAgree >= setsNeeded && votes >= 2 && gapOk) grade = 'Medium';
+    if (margin >= (opts.marginHigh || 1.6) && areaAgree >= setsNeeded && votes >= 2 && gapOk && !atEdge) grade = 'High';
+    else if (margin >= (opts.marginMedium || 1.3) && areaAgree >= setsNeeded && votes >= 2 && gapOk && !atEdge) grade = 'Medium';
     res.grade = grade;
     res.hr_source = hrSource;
     res.hr_track = Array.prototype.map.call(hrT, round1);
@@ -866,11 +876,27 @@
     // On test scans with known heartbeats the first reads slightly low, the second slightly high, and
     // their average sits on the true value.
     // A reading is shown only when its expected error is small:
-    //   SDNN and the stress index: expected error 4 ms or less (a beat timing error of roughly 16 ms or less)
-    //   RMSSD and pNN50: expected error 3 ms or less (roughly 7 ms or less; gap-to-gap changes are hit
-    //   three times as hard by timing error), and the two corrections must agree with each other
-    // On 1,000 test scans with known heartbeats, SDNN shown under this rule was on average 3.4 ms from the
-    // true value, and the stress level matched in 5 of 6 scans and was never more than one level away.
+    //   SDNN and the stress index: expected error 5 ms or less, and the two patches of skin time the same
+    //   beats to within 20 ms of each other (a direct check that single beats really are timed that closely)
+    //   RMSSD and pNN50: expected error 4 ms or less as well, the two patches within 10 ms of each other
+    //   (gap-to-gap changes are hit three times as hard by timing error), and the two corrections must agree
+    //   with each other
+    // How that was checked (tests/run_engine.js, tests/signal_bench.js --broad):
+    //   - 1,000 synthetic scans with known heartbeats and a strong pulse: SDNN shown for 271 (about 3 in 10 of
+    //     those with a heart rate), half of them within 2 ms of the true value, 9 in 10 within 5 ms, the worst
+    //     13 ms off; RMSSD shown for 10, the worst 5 ms off; the stress level matched in 84 of 100 and was
+    //     never more than one level away.
+    //   - made-up scans with the noise of real cameras: no SDNN at a pulse of 0.2% of skin level or less, 1 scan
+    //     in 150 at 0.3%, 4 in 10 at 0.5%, 9 in 10 at 0.8%; half of those shown within 2 ms, the worst 8 ms.
+    //     RMSSD: none at 0.5%, 1 scan in 20 at 0.8%, the worst 8 ms off.
+    //     (Looser rules were tried and not taken: SDNN with an expected error of 8 ms and no check of the two
+    //     patches let through readings 13 to 20 ms off for people with little variation; RMSSD with the two
+    //     patches within 20 ms let through readings up to 18 ms off at a pulse of 0.5%.)
+    // Real phones and laptops in ordinary room light gave a pulse of about 0.05% and timed a beat to about
+    // 100 ms (scans of 2026-12-02), far from what this needs. On such scans nothing is shown here and the
+    // page falls back on the usual value for the person's age, sex and heart rate, marked as an estimate
+    // (calc.js, typicalVariation). Up to version 2.1 a fault in the timing mask (see timingOk) also left most
+    // of every real scan out.
     // The rule uses the expected error for a typical person (SDNN 35 ms, RMSSD 25 ms), so whether a
     // reading is shown depends on the scan quality only and never on the reading itself.
     res.beat_times_s = beatsAll ? beatsAll.times.map(function (v) { return Math.round(v * 1000) / 1000; }) : [];
@@ -894,12 +920,12 @@
         two_patches: cross ? { gaps_used: cross.n, disagreement_ms: round1(cross.timing_error) } : null
       };
       var sdnnAgree = !twoOk || Math.abs(sdnnN - cross.sdnn) <= Math.max(opts.sdnnGap || 8, 0.3 * sdnn);
-      if (grade === 'High' && hrv.clean_share >= 0.9 && K >= (opts.hrvMinGaps || 30) && sdnn > 0 && sdnnAgree && uS <= (opts.sdnnLimit || 4)) {
+      if (grade === 'High' && hrv.clean_share >= 0.9 && K >= (opts.hrvMinGaps || 30) && sdnn > 0 && sdnnAgree && uS <= (opts.sdnnLimit || 5) && twoOk && cross.timing_error <= (opts.patchLimit || 20)) {
         var pull = Math.min(1, sdnn / hrv.sdnn), mg = hrv.mean_ibi;
         // stress index from the gaps pulled towards their mean until their spread equals the corrected SDNN
         var si = baevsky(hrv.kept.map(function (v) { return mg + (v - mg) * pull; }));
         res.hrv = { beats: K, mean_interval_ms: Math.round(mg), sdnn_ms: round1(sdnn), stress_index: round1(si.index), stress_level: si.level };
-        if (twoOk && rmssd > 0 && uR <= (opts.rmssdLimit || 3) && Math.abs(rmssdN - cross.rmssd) <= Math.max(opts.rmssdGap || 8, 0.3 * rmssd)) {
+        if (twoOk && rmssd > 0 && uR <= (opts.rmssdLimit || 4) && cross.timing_error <= (opts.patchLimitRmssd || 10) && Math.abs(rmssdN - cross.rmssd) <= Math.max(opts.rmssdGap || 8, 0.3 * rmssd)) {
           var pull2 = Math.min(1, rmssd / hrv.rmssd), over = 0;
           // pNN50 from the gap-to-gap changes scaled down by the same share as RMSSD
           hrv.changes.forEach(function (v) { if (Math.abs(v * pull2) > 50) over++; });
@@ -1172,113 +1198,222 @@
   }
 
   // ------------------------------------------------------------------ breathing
-  // Breathing shows up four ways:
+  // Breathing shows up as a slow, steady rhythm in several things the scan records. Four signs are looked at:
   //   face size           the face comes a little nearer and moves away again with each breath
   //                       (used only with the cell capture of track.js, which follows size closely enough)
   //   head rise and fall  the head rises and falls slightly with each breath
-  //   beat intervals      the heartbeat gaps lengthen and shorten with each breath (needs clean beats)
   //   brightness          the brightness of the face drifts with each breath
-  // Each gives a spectrum between 9 and 30 breaths a minute. (Slower rhythms are left out on purpose:
-  // the camera's own exposure drift and the body's 10-second blood pressure rhythm both sit near 6 a minute.)
+  //   beat intervals      the heartbeat gaps lengthen and shorten with each breath (needs clean beats)
+  // (Sideways movement of the head was tried as a fifth sign in an early version 2.2 and dropped: on the real
+  // phone scan of 2026-12-02 it showed a clear rhythm at 29 a minute that was not the breathing.)
   //
-  // A sign counts when
-  //   - at least 0.45 of its slow movement sits within 1.5 a minute of its strongest rhythm (share),
-  //   - the first two thirds and the last two thirds of the scan give that rhythm within 1.5 a minute (drift),
-  //   - and the rhythm is 10.5 a minute or faster (at the slow end of the range a drifting head looks the same).
-  // A rate is given when two signs that count agree within 1.5 a minute and at least one of them is a
-  // movement sign (face size, head rise and fall); or when head rise and fall counts on its own with a
-  // share of 0.65 or more.
+  // Slow drift is not a rhythm. A head that drifts, or a camera that keeps adjusting its exposure, moves at
+  // every pace at once, more at the slow end. So each sign is judged against what its own drift would give
+  // at the same pace (rhythmOf):
+  //   drift level = a straight line through the strength of the movement at every pace from 5.5 to 42 a
+  //                 minute (strength and pace both on a log scale; the line is drawn through the middle
+  //                 values, so one rhythm standing out does not pull it up)
+  //   clear       = movement within 1.5 a minute of the rhythm, divided by the drift level there
+  //                 (about 1 on average where there is only drift)
+  //   in both parts = the same figure for the first two thirds and for the last two thirds of the scan, at
+  //                 the same rate (within 1.5 a minute), the lower of the two: the rhythm must hold through
+  //                 the scan
+  //   stands out  = movement within 1.5 a minute of the rhythm, divided by the movement in the stronger of
+  //                 the two bands beside it (2.5 to 6.5 a minute slower, and faster). Must be 3 or more: a
+  //                 guard for the case where the straight line does not fit the drift (as on the test
+  //                 videos, whose head movement is made of a few steady swings).
   //
-  // How this was checked: 400 synthetic scans with a known breathing rate of 10 to 23 a minute: a rate was
-  // given for 334, the largest error was 0.7. Fifteen realistic test videos, in which slow head drift is far
-  // stronger than the breathing movement: no rate given. The first real scan (2026-12-02): face size and
-  // brightness both at 21 a minute. Until more real scans have been checked against counted breaths, the
-  // page shows the rate marked as an estimate.
-  function breathingRate(d) {
-    var fsB = 4, lo = 0.15, hi = 0.5, sources = [], i;
-    var MIN_SHARE = 0.45, MAX_DRIFT = 1.5, MIN_RATE = 10.5, AGREE = 1.5, ALONE = 0.65;
-    function spectrum(x, noParts) {
-      var n = x.length, m = 2048, re = new Float64Array(m), im = new Float64Array(m), w = hann(n), mu = mean(x), q;
-      if (n < 40) return null;
-      for (q = 0; q < n; q++) re[q] = (x[q] - mu) * w[q];
-      fft(re, im, false);
-      var b0 = Math.ceil(lo / fsB * m), b1 = Math.floor(hi / fsB * m), p = [], tot = 0;
-      for (q = b0; q <= b1; q++) { var v = re[q] * re[q] + im[q] * im[q]; p.push(v); tot += v; }
-      if (tot <= 0) return null;
-      var bi = 0;
-      for (q = 1; q < p.length; q++) if (p[q] > p[bi]) bi = q;
-      // share: how much of all the slow movement sits within 1.5 a minute of the strongest rhythm (0 to 1).
-      // One steady rhythm gives 0.8 or more; drift with no rhythm gives 0.2 or less.
-      var wd = Math.round(1.5 / 60 / (fsB / m)), near = 0;
-      for (q = Math.max(0, bi - wd); q <= Math.min(p.length - 1, bi + wd); q++) near += p[q];
-      var out = { p: p.map(function (v) { return v / tot; }), rate: (bi + b0) * fsB / m * 60, peak: p[bi] / (tot / p.length), share: near / tot, b0: b0, m: m };
-      // drift: how far the rhythm of the first two thirds and of the last two thirds of the scan lie from
-      // the rhythm of the whole scan, in breaths a minute. Breathing keeps its pace; a head that drifts does not.
-      if (!noParts) {
-        var k2 = Math.round(n * 2 / 3), a = spectrum(Array.prototype.slice.call(x, 0, k2), true), b = spectrum(Array.prototype.slice.call(x, n - k2), true);
-        out.drift = a && b ? Math.max(Math.abs(a.rate - out.rate), Math.abs(b.rate - out.rate)) : 99;
-      }
-      return out;
+  // A rate between 9.5 and 30 breaths a minute is given when one of these holds:
+  //   - alone:   the face size (or, in captures without it, the rise and fall of the head) shows a rhythm
+  //              with clear 6.3 or more and 3.1 or more in both parts;
+  //   - backed:  a sign shows a rhythm with clear 5 or more and 2.5 or more in both parts, and another sign
+  //              shows a rhythm within 1.5 a minute of the same rate, also with clear 5 or more, 2.5 or more
+  //              in both parts and standing out 3 or more; at least one of the two is a movement sign.
+  // No rate is given when the main movement sign shows a rhythm at half the rate that is nearly as clear (the
+  // faster one is then most likely the echo of a slow breath), or when two different rates pass and neither
+  // has 1.5 times as much behind it as the other (what is behind a rate = its clear figures added up).
+  //
+  // The rate itself is counted, not read off the spectrum: the sign is kept between 0.7 and 1.4 times the
+  // rhythm found, and the full turns of that wave are counted over the scan. That is the number a person
+  // counting the breaths would get, also when the breaths are not all the same length.
+  //
+  // How the numbers were set (tests/breath_bench.js, made-up signs with drift of the size measured on real
+  // scans): with no breathing in any sign, 2 scans in 1,000 get a rate; with breathing that varies from
+  // breath to breath as it does at rest, about half get one, and of those 3 in 1,000 are more than 2 a
+  // minute from the breaths counted. Figures and limits are in the README (Breathing rate). The page shows
+  // the rate marked as an estimate until real scans have been checked against counted breaths.
+  var BREATH = { LO: 9.5, HI: 30, HALF: 1.5, FIT_LO: 5.5, FIT_HI: 42, NEAR: 2.5, FAR: 6.5, FLOOR: 4, CEIL: 42, PROF_LO: 6,
+    LEVEL: 1.39, LEVEL_PART: 1.38,
+    ALONE: 6.3, ALONE_PARTS: 3.1, CLEAR: 5, PARTS: 2.5, BACK: 5, BACK_PARTS: 2.5, WITHIN: 1.5, LOCAL: 3,
+    HALF_RATE: 0.7, RIVAL: 1.5 };
+
+  // A sign on the 30-a-second grid -> the slow part of it, 4 samples a second: taken as a share of its
+  // average, a slow curve (straight line plus bend) taken out, then 5 to 45 cycles a minute kept.
+  function slowSign(x, scale) {
+    var n = x.length, m = scale || mean(x) || 1, v = new Float64Array(n), i, z, z2;
+    var s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, y0 = 0, y1 = 0, y2 = 0;
+    for (i = 0; i < n; i++) { v[i] = x[i] / m; z = 2 * i / (n - 1) - 1; z2 = z * z; s0 += 1; s1 += z; s2 += z2; s3 += z2 * z; s4 += z2 * z2; y0 += v[i]; y1 += v[i] * z; y2 += v[i] * z2; }
+    var A = [[s0, s1, s2, y0], [s1, s2, s3, y1], [s2, s3, s4, y2]], c, r, k, p, f, tmp;      // least squares, 3 unknowns
+    for (c = 0; c < 3; c++) {
+      p = c; for (r = c + 1; r < 3; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+      tmp = A[c]; A[c] = A[p]; A[p] = tmp;
+      if (!A[c][c]) return null;
+      for (r = 0; r < 3; r++) if (r !== c) { f = A[r][c] / A[c][c]; for (k = c; k < 4; k++) A[r][k] -= f * A[c][k]; }
     }
-    function decimate(x) {        // 30 a second -> 4 a second, keeping only 5 to 42 cycles a minute
-      var y = bandpass(x, FS, 0.12, 0.6, 0.04), out = [], step = FS / fsB;
-      for (var q = 0; q * step < y.length; q++) out.push(y[Math.round(q * step)]);
-      return out;
+    var a0 = A[0][3] / A[0][0], a1 = A[1][3] / A[1][1], a2 = A[2][3] / A[2][2];
+    for (i = 0; i < n; i++) { z = 2 * i / (n - 1) - 1; v[i] -= a0 + a1 * z + a2 * z * z; }
+    return thin(bandpass(v, FS, 0.08, 0.75, 0.03));
+  }
+  function thin(y) { var out = [], step = FS / 4; for (var q = 0; q * step < y.length; q++) out.push(y[Math.min(y.length - 1, Math.round(q * step))]); return out; }
+
+  // x: a slow signal at 4 samples a second. Returns how clear a rhythm is at every rate from 6 to 30 a minute
+  // (prof), its clearest rhythm between 9.5 and 30 (rate, clear), and how far that one stands out of the
+  // bands beside it (local). isPart: x is two thirds of a scan; the drift line is then drawn through steps
+  // of 1.5 a minute in place of 1, because a shorter stretch tells neighbouring paces apart less well.
+  function rhythmOf(x, isPart) {
+    var fsB = 4, m = 4096, n = x.length, q, B = BREATH;
+    if (n < 100) return null;                                  // less than 25 s
+    var re = new Float64Array(m), im = new Float64Array(m), w = hann(n), mu = mean(x);
+    for (q = 0; q < n; q++) re[q] = (x[q] - mu) * w[q];
+    fft(re, im, false);
+    var df = fsB / m * 60, top = Math.ceil((B.CEIL + 4) / df), cum = new Float64Array(top + 2);     // df: one step of the spectrum, in breaths a minute
+    for (q = 0; q <= top; q++) cum[q + 1] = cum[q] + re[q] * re[q] + im[q] * im[q];
+    function band(a, b) {                                      // average power between a and b a minute
+      var i0 = Math.max(0, Math.ceil(a / df)), i1 = Math.min(top, Math.floor(b / df));
+      return i1 >= i0 ? (cum[i1 + 1] - cum[i0]) / (i1 - i0 + 1) : NaN;
     }
-    var N = d.lum.length;
-    // 1. brightness drift
-    var ln = new Float64Array(N), lm = runningMean(d.lum, Math.round(12 * FS));
-    for (i = 0; i < N; i++) ln[i] = d.lum[i] / (lm[i] || 1) - 1;
-    var s1 = spectrum(decimate(ln));
-    if (s1) { s1.name = 'brightness'; sources.push(s1); }
+    // the drift line: slope = the middle one of the slopes between every two steps (Theil-Sen), level = the middle one of what is left
+    var cell = isPart ? 1.5 : 1, xs = [], ys = [], r, pw, i, j;
+    for (r = B.FIT_LO; r + cell <= B.FIT_HI + 0.01; r += cell) { pw = band(r, r + cell); if (pw > 0) { xs.push(Math.log(r + cell / 2)); ys.push(Math.log(pw)); } }
+    if (xs.length < 8) return null;
+    var slopes = [], left = [];
+    for (i = 0; i < xs.length; i++) for (j = i + 1; j < xs.length; j++) slopes.push((ys[j] - ys[i]) / (xs[j] - xs[i]));
+    var sl = median(slopes);
+    for (i = 0; i < xs.length; i++) left.push(ys[i] - sl * xs[i]);
+    var lev = median(left) + Math.log(isPart ? B.LEVEL_PART : B.LEVEL);
+    var q0 = Math.ceil(B.PROF_LO / df), q1 = Math.floor(B.HI / df), qLo = Math.ceil(B.LO / df), prof = new Float64Array(q1 - q0 + 1), bi = -1;
+    for (q = q0; q <= q1; q++) {
+      r = q * df;
+      prof[q - q0] = band(r - B.HALF, r + B.HALF) / Math.exp(lev + sl * Math.log(r));
+      if (q >= qLo && (bi < 0 || prof[q - q0] > prof[bi])) bi = q - q0;
+    }
+    if (bi < 0 || !(prof[bi] > 0)) return null;
+    var at = (bi + q0) * df, i0 = Math.round((at - B.HALF) / df), i1 = Math.round((at + B.HALF) / df), sw = 0, swf = 0;
+    for (q = i0; q <= i1; q++) { var pq = cum[q + 1] - cum[q]; sw += pq; swf += pq * q * df; }
+    function standsOut(r0) {                                   // movement within 1.5 a minute of r0 against the stronger of the two bands beside it
+      var below = band(Math.max(r0 - B.FAR, B.FLOOR), r0 - B.NEAR), above = band(r0 + B.NEAR, Math.min(r0 + B.FAR, B.CEIL));
+      return below > 0 && above > 0 ? band(r0 - B.HALF, r0 + B.HALF) / Math.max(below, above) : 0;
+    }
+    return { rate: sw > 0 ? swf / sw : at, clear: prof[bi], local: standsOut(at), standsOut: standsOut, slope: sl, prof: prof, q0: q0, df: df };
+  }
+  // how clear a sign's rhythm is at a given rate (the best within `within` a minute of it), and at which rate that is
+  function bestNear(o, rate, within) {
+    if (!o) return { clear: 0, rate: rate };
+    var best = 0, bq = -1, i0 = Math.max(0, Math.ceil((rate - within) / o.df) - o.q0), i1 = Math.min(o.prof.length - 1, Math.floor((rate + within) / o.df) - o.q0);
+    for (var q = i0; q <= i1; q++) if (o.prof[q] > best) { best = o.prof[q]; bq = q; }
+    return { clear: best, rate: bq < 0 ? rate : (bq + o.q0) * o.df };
+  }
+  function clearAt(o, rate, within) { return bestNear(o, rate, within).clear; }
+  // Breaths counted: the slow signal kept between 0.7 and 1.4 times the rate, then the full turns its wave
+  // makes, leaving 2 seconds at each end out.
+  function breathsCounted(x, rate) {
+    var fsB = 4, m = 1024, n = Math.min(x.length, m), re = new Float64Array(m), im = new Float64Array(m), mu = mean(x), i, k;
+    for (i = 0; i < n; i++) re[i] = x[i] - mu;
+    fft(re, im, false);
+    var f1 = 0.7 * rate / 60, f2 = 1.4 * rate / 60;
+    for (k = 0; k < m; k++) { var f = k * fsB / m, g = (k <= m / 2 && f >= f1 && f <= f2) ? 2 : 0; re[k] *= g; im[k] *= g; }      // one-sided: gives the wave and its quarter-turn partner
+    fft(re, im, true);
+    var turns = 0, prev = null, a = 2 * fsB, b = n - 1 - 2 * fsB;
+    if (b - a < 20 * fsB) return null;
+    for (i = a; i <= b; i++) {
+      var ph = Math.atan2(im[i], re[i]);
+      if (prev != null) { var d = ph - prev; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; turns += d; }
+      prev = ph;
+    }
+    return Math.abs(turns) / (2 * Math.PI) / ((b - a) / fsB) * 60;
+  }
+
+  var ORDER = ['face size', 'head rise and fall', 'brightness', 'beat intervals'];      // the order the signs are named in
+  // the signs of one scan, each with its rhythm (breathSigns), and the decision on them (breathDecide)
+  function breathSigns(d) {
+    var fsB = 4, sources = [], i, B = BREATH;
+    function add(name, x, movement, alone) {
+      if (!x) return;
+      var r = rhythmOf(x, false); if (!r) return;
+      var k2 = Math.round(x.length * 2 / 3);
+      r.a = rhythmOf(Array.prototype.slice.call(x, 0, k2), true); r.b = rhythmOf(Array.prototype.slice.call(x, x.length - k2), true);
+      r.parts = Math.min(clearAt(r.a, r.rate, B.WITHIN), clearAt(r.b, r.rate, B.WITHIN));
+      r.name = name; r.movement = !!movement; r.mayStandAlone = !!alone; r.x = x;
+      sources.push(r);
+    }
+    // 1. brightness of the face
+    add('brightness', slowSign(d.lum), false, false);
     // 2. beat intervals
     if (d.beats && d.hrv && d.hrv.clean_share >= 0.85) {
       var tb = [], vb = [];
       for (i = 1; i < d.beats.times.length; i++) if (d.beats.clean[i - 1]) { tb.push(d.beats.times[i]); vb.push(d.beats.times[i] - d.beats.times[i - 1]); }
       if (tb.length >= 12) {
-        var g = [], x = [];
+        var g = [];
         for (var tq = tb[0]; tq <= tb[tb.length - 1]; tq += 1 / fsB) g.push(tq);
-        var r = resample(tb, vb, g), mr = mean(r);
-        for (i = 0; i < r.length; i++) x.push(r[i] - mr);
-        var xm = runningMean(x, 10 * fsB);      // slow trend (heart rate settling) removed with a 10 s moving average
-        for (i = 0; i < x.length; i++) x[i] -= xm[i];
-        var s2 = spectrum(x);
-        if (s2) { s2.name = 'beat intervals'; sources.push(s2); }
+        if (g.length >= 100) add('beat intervals', Array.prototype.slice.call(bandpass(resample(tb, vb, g), fsB, 0.08, 0.75, 0.03)), false, false);
       }
     }
-    // 3. head rise and fall, as a share of the width of the face
-    // 4. the face coming a little nearer and moving away again with each breath, seen as a change of its size
+    // 3 and 4. movement of the head: up and down (as a share of the width of the face), and nearer and farther (its size)
     if (d.gy && d.gs) {
-      var hy = new Float64Array(N), hs = new Float64Array(N), sm = runningMean(d.gs, Math.round(12 * FS)), meanSize = mean(d.gs) || 1;
-      for (i = 0; i < N; i++) { hy[i] = d.gy[i] / meanSize; hs[i] = d.gs[i] / (sm[i] || 1) - 1; }
-      var s3 = spectrum(decimate(hy));
-      if (s3) { s3.name = 'head rise and fall'; sources.push(s3); }
-      var s4 = d.fromCells ? spectrum(decimate(hs)) : null;
-      if (s4) { s4.name = 'face size'; sources.push(s4); }
+      var meanSize = mean(d.gs) || 1;
+      add('head rise and fall', slowSign(d.gy, meanSize), true, !d.fromCells);
+      if (d.fromCells) add('face size', slowSign(d.gs), true, true);
     }
+    return sources;
+  }
+  function breathDecide(sources, fromCells) {
+    var B = BREATH, i;
     if (!sources.length) return { ok: false };
-    var brief = sources.map(function (s) { return { name: s.name, rate: round1(s.rate), peak: round1(s.peak), share: Math.round(s.share * 100) / 100, drift: round1(s.drift) }; });
-    function find(name) { for (var q = 0; q < sources.length; q++) if (sources[q].name === name) return sources[q]; return null; }
-    function counts(x) { return !!x && x.share >= MIN_SHARE && x.drift <= MAX_DRIFT && x.rate >= MIN_RATE; }
-    var movement = [find('face size'), find('head rise and fall')].filter(counts);
-    var others = [find('beat intervals'), find('brightness')].filter(counts);
-    var all = movement.concat(others), best = null, a, b;
-    for (a = 0; a < all.length; a++) for (b = a + 1; b < all.length; b++) {
-      if (a >= movement.length) continue;                      // at least one of the two is a movement sign
-      if (Math.abs(all[a].rate - all[b].rate) > AGREE) continue;
-      var sc = all[a].share + all[b].share;
-      if (!best || sc > best.score) best = { score: sc, rate: (all[a].rate * all[a].share + all[b].rate * all[b].share) / sc, how: all[a].name + ' and ' + all[b].name };
+    var brief = sources.map(function (s) { return { name: s.name, rate: round1(s.rate), clear: round1(s.clear), clear_parts: round1(s.parts), stands_out: round1(s.local) }; });
+    // every sign that puts a rate forward, with the signs that back it
+    var cands = [];
+    sources.forEach(function (s) {
+      if (s.clear < B.CLEAR || s.parts < B.PARTS || s.local < B.LOCAL) return;
+      var backers = [], score = s.clear, movement = s.movement, best = s;
+      sources.forEach(function (o) {
+        if (o === s) return;
+        var near = bestNear(o, s.rate, B.WITHIN), whole = near.clear, parts = Math.min(clearAt(o.a, s.rate, B.WITHIN), clearAt(o.b, s.rate, B.WITHIN));
+        // (the other sign's rhythm must stand out of its own neighbours as well: the skirt of a strong rhythm at another rate does not count)
+        if (whole >= B.BACK && parts >= B.BACK_PARTS && o.standsOut(near.rate) >= B.LOCAL) {
+          backers.push(o.name); score += whole; movement = movement || o.movement;
+          if (o.movement && (!best.movement || (o.name === 'face size' && whole >= B.CLEAR))) best = o;      // the rate is counted on a movement sign, the face size before the others
+        }
+      });
+      var alone = s.mayStandAlone && s.clear >= B.ALONE && s.parts >= B.ALONE_PARTS;
+      if ((backers.length && movement) || alone) cands.push({ rate: s.rate, name: s.name, backers: backers, score: score, count_on: best });
+    });
+    cands.sort(function (x, y) { return y.score - x.score; });
+    var pick = cands[0] || null, why = '';
+    if (pick) {
+      var rival = null;
+      for (i = 1; i < cands.length; i++) if (Math.abs(cands[i].rate - pick.rate) > B.WITHIN) { rival = cands[i]; break; }
+      if (rival && pick.score < B.RIVAL * rival.score) { pick = null; why = 'two rates'; }
     }
-    var head = find('head rise and fall'), rate = null, agreeing = 0, how = '';
-    if (best) {
-      rate = best.rate; how = best.how;
-      all.forEach(function (x) { if (Math.abs(x.rate - rate) <= AGREE) agreeing++; });
-    } else if (counts(head) && head.share >= ALONE) { rate = head.rate; agreeing = 1; how = 'head rise and fall alone'; }
-    // when no rate is given: the one sign that counts but stands alone, kept for checking later (never shown as a reading)
-    var lone = rate == null ? movement.concat(others).sort(function (x, y) { return y.share - x.share; })[0] : null;
-    return { ok: rate != null, rate: rate != null ? round1(rate) : null, agreeing_sources: agreeing, how: how,
+    // a slow breath shows at twice its rate as well: if the main movement sign has a rhythm at half the rate that is nearly as clear, no rate is given
+    if (pick) {
+      var main = sources.filter(function (s) { return s.name === (fromCells ? 'face size' : 'head rise and fall'); })[0];
+      if (main && pick.rate / 2 >= B.PROF_LO + 0.5) {
+        var here = clearAt(main, pick.rate, B.WITHIN), half = clearAt(main, pick.rate / 2, 1);
+        if (half >= B.CLEAR && half >= B.HALF_RATE * here) { pick = null; why = 'rhythm at half the rate'; }
+      }
+    }
+    var rate = null;
+    if (pick) {
+      var cnt = breathsCounted(pick.count_on.x, pick.rate);
+      rate = cnt != null && Math.abs(cnt - pick.rate) <= 3 ? cnt : pick.rate;      // the count stays within 3 of the rhythm found; otherwise the rhythm itself
+    }
+    // when no rate is given: the clearest sign, kept for checking later (never shown as a reading)
+    var lone = !pick ? sources.slice().sort(function (x, y) { return y.clear - x.clear; })[0] : null;
+    return { ok: !!pick, rate: pick ? round1(rate) : null, rhythm: pick ? round1(pick.rate) : null, agreeing_sources: pick ? 1 + pick.backers.length : 0,
+      how: pick ? (pick.backers.length ? ORDER.filter(function (nm) { return nm === pick.name || pick.backers.indexOf(nm) >= 0; }).join(' and ') : pick.name + ' alone') : '', not_given: why,
       unconfirmed: lone ? round1(lone.rate) : null, unconfirmed_from: lone ? lone.name : '', sources: brief };
   }
+  function breathingRate(d) { return breathDecide(breathSigns(d), d.fromCells); }
 
-  return { analyze: analyze, setsFromCells: setsFromCells, version: VERSION, _parts: { findBeats: findBeats, timingNoise: timingNoise, crossStats: crossStats, intervalStats: intervalStats, bandpass: bandpass, FS: FS } };
+  return { analyze: analyze, setsFromCells: setsFromCells, version: VERSION, _parts: { findBeats: findBeats, timingNoise: timingNoise, crossStats: crossStats, intervalStats: intervalStats, bandpass: bandpass, rhythmOf: rhythmOf, breathingRate: breathingRate, breathSigns: breathSigns, fft: fft, FS: FS } };
 });

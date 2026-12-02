@@ -123,8 +123,46 @@ window.TwinCamera = (function () {
     return out;
   }
 
+  // ---------------------------------------------------------------- holding the camera steady for the scan
+  // A camera that keeps adjusting its exposure and white balance changes the colour of the whole picture a
+  // little all the time, and the pulse is a colour change of a few hundredths of one percent. Where the
+  // browser allows it (Chrome on Android phones; not iPhones, not most laptops), exposure and white balance
+  // are held where they are from the 3-2-1 countdown to the end of the scan. Focus is left alone: a front
+  // camera told to stop focusing can end up blurred.
+  // Some cameras jump when told to hold. So the brightness of the face is noted before, and looked at again
+  // when the recording starts three seconds later; if it has changed by more than a fifth, the camera is
+  // let go again (checkHold). What was asked and what happened is saved with the scan (camera_hold).
+  var held = null;
+  function hold() {
+    if (held && held.kept) return;
+    var mine = held = { asked: [], kept: false, note: '', before: 0 };
+    try {
+      var caps = track && track.getCapabilities ? track.getCapabilities() : {}, adv = {};
+      if (caps.exposureMode && caps.exposureMode.indexOf && caps.exposureMode.indexOf('manual') >= 0) { adv.exposureMode = 'manual'; mine.asked.push('exposure'); }
+      if (caps.whiteBalanceMode && caps.whiteBalanceMode.indexOf && caps.whiteBalanceMode.indexOf('manual') >= 0) { adv.whiteBalanceMode = 'manual'; mine.asked.push('white balance'); }
+      if (!mine.asked.length) { mine.note = 'the camera does not offer it'; return; }
+      mine.before = tr && tr.hasFace() ? (tr.live().brightness || 0) : 0;
+      track.applyConstraints({ advanced: [adv] }).then(function () { mine.kept = true; }, function () { mine.note = 'the camera refused'; });
+    } catch (e) { mine.note = 'not possible on this browser'; }
+  }
+  function release(why) {
+    if (!held || !held.kept) return;
+    held.kept = false; held.note = why || 'let go';
+    try {
+      var adv = {};
+      if (held.asked.indexOf('exposure') >= 0) adv.exposureMode = 'continuous';
+      if (held.asked.indexOf('white balance') >= 0) adv.whiteBalanceMode = 'continuous';
+      track.applyConstraints({ advanced: [adv] }).catch(function () { /* the camera is closed soon anyway */ });
+    } catch (e) { /* ignore */ }
+  }
+  function checkHold() {
+    if (!held || !held.kept) return;
+    var now = tr && tr.hasFace() ? (tr.live().brightness || 0) : 0;
+    if (held.before > 0 && now > 0 && Math.abs(now / held.before - 1) > 0.2) release('let go: the picture changed brightness by ' + Math.round(100 * Math.abs(now / held.before - 1)) + '% after the hold');
+  }
+
   function stop() {
-    running = false; recording = false;
+    running = false; recording = false; held = null;
     if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
     stream = null; track = null;
     if (video) { try { video.pause(); } catch (e) { /* ignore */ } video.srcObject = null; }
@@ -322,6 +360,7 @@ window.TwinCamera = (function () {
     clocks = { cap: cap, tc: new Float64Array(cap), tm: new Float64Array(cap), tn: new Float64Array(cap), pf: new Float64Array(cap) };
     seenFlags = new Uint8Array(cap);
     cost = { read: 0, track: 0, n: 0, bg: 0, worst: 0 };
+    checkHold();
     tr.begin(seconds || 60);
     recording = true;
   }
@@ -395,14 +434,15 @@ window.TwinCamera = (function () {
       track_ms: cost.n ? Math.round(cost.track / cost.n * 10) / 10 : null,        // following the face and reading the cells, average per frame
       slowest_frame_ms: Math.round(cost.worst), tracker_restarts: rec.restarts, capture: 'cells-1',
       background_frames: cost.bg,                                                 // frames on which the background was read as well
-      camera_settings: settings
+      camera_settings: settings,
+      camera_hold: held ? { asked: held.asked.join(' and '), kept: !!held.kept, note: held.note } : null     // exposure and white balance held for the scan (see hold)
     };
     return scan;
   }
 
   return {
     preload: preload, start: start, stop: stop, info: info,
-    beginRecording: beginRecording, endRecording: endRecording,
+    beginRecording: beginRecording, endRecording: endRecording, hold: hold, release: release,
     setStatusListener: function (fn) { onStatus = fn; },
     trackingMode: function () { return tracking; },
     useGuide: function () { forceGuide = true; detector = null; tracking = 'guide'; },
