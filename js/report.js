@@ -6,12 +6,26 @@
  * render()  draws the results on the page: a summary, tabs, and one card per reading
  * pdf()     makes the same readings as an A4 PDF report
  *
- * A value that the scan cannot measure is never filled in with a guess: its card says what is
- * needed to get it (a device reading, or a clearer scan).
+ * Three kinds of reading, kept apart on the screen and in the PDF:
+ *   measured   read by the scan (heart rate, variation readings) or typed in from a device; shown with
+ *              its typical range and counted in the summary
+ *   worked out body and heart numbers from published formulas on the details typed in; shown as tiles
+ *   estimate   blood pressure, mean arterial pressure, oxygen level and breathing rate when no device
+ *              reading was typed in. Marked "Estimate", with no typical-range verdict, and not counted
+ *              in the summary. The formulas are in calc.js (circulation) and engine.js (oxygenEstimate,
+ *              breathingRate), each with what it can and cannot tell. A reading typed in from a device
+ *              always takes the place of an estimate. SHOW_ESTIMATES: false in config.js hides them all.
+ * A value that is neither measured nor estimated says what is needed to get it.
  */
 window.TwinReport = (function () {
   'use strict';
-  var calc = window.TwinCalc;
+  var calc = window.TwinCalc, cfg = window.TWIN_CONFIG || {};
+  var EST = {
+    bp: 'Estimate from your heart rate, age, height and weight. Not a measurement, and it does not show high blood pressure. Use a BP monitor for your reading.',
+    map: 'Estimate. The formula takes this to be the same for everyone. A BP reading gives your own.',
+    spo2: 'Estimate from the red and blue parts of the pulse signal. Not a measurement. Use a pulse oximeter for your reading.',
+    breathing: 'Estimate from the small movement of your face with each breath.'
+  };
 
   function has(v) { return v != null && v !== '' && isFinite(v); }
 
@@ -84,8 +98,13 @@ window.TwinReport = (function () {
     var hr = res && res.ok ? Math.round(res.heart_rate) : null;
     var body = calc.body(person), heart = calc.heart(person, hr);
     var hrv = res && res.ok && res.hrv ? res.hrv : null;
-    var br = res && res.ok && res.breathing && res.breathing.ok ? Math.round(res.breathing.rate) : null;
     var map = calc.meanArterialPressure(person.bp_sys, person.bp_dia);
+    // estimates (see the top of this file): only with a heart rate from the scan, and only when switched on
+    var showEst = cfg.SHOW_ESTIMATES !== false;
+    var br = showEst && res && res.ok && res.breathing && res.breathing.ok ? Math.round(res.breathing.rate) : null;
+    var circ = calc.circulation(person, showEst ? hr : null);
+    var o2 = res && res.ok && showEst && res.spo2_estimate ? res.spo2_estimate.value : null;
+    var o2Est = has(o2) && o2 >= 94 && o2 <= 100 ? o2 : null;       // outside this the formula has most likely failed
     var clearer = 'Needs a clearer signal. Scan again in good light, sitting still.';
     var hrvMissing = 'Needs very steady beat timing. Scan again in bright, even light, resting your elbows on a table.';
 
@@ -95,6 +114,13 @@ window.TwinReport = (function () {
         state: p ? (p.ok ? 'in' : 'out') : '', parts: [{ label: '', value: has(value) ? value : null, unit: unit, bar: def, place: p }] };
       if (extra) Object.keys(extra).forEach(function (k) { row[k] = extra[k]; });
       return row;
+    }
+    // an estimate: the number with the word "Estimate", no range bar and no verdict
+    function estimate(name, about, parts, unit, note, missing) {
+      var got = parts.every(function (p) { return has(p.value); });
+      return { name: name, about: about, value: got ? parts.map(function (p) { return p.value; }).join('/') : null, unit: unit, typical: '', state: '',
+        estimate: true, badge: 'Estimate', source: note, missing: missing,
+        parts: parts.map(function (p) { return { label: p.label || '', value: has(p.value) ? p.value : null, unit: unit, bar: null, place: null }; }) };
     }
     // a reading without a typical range
     function tile(name, about, value, unit, extra) {
@@ -111,13 +137,19 @@ window.TwinReport = (function () {
       source: 'From a BP monitor', missing: 'Not measured by the scan. Add a reading from a BP monitor.',
       parts: [{ label: 'Systolic', value: hasBp ? person.bp_sys : null, unit: 'mmHg', bar: BANDS.systolic, place: pSys },
         { label: 'Diastolic', value: hasBp ? person.bp_dia : null, unit: 'mmHg', bar: BANDS.diastolic, place: pDia }] };
+    if (!hasBp && has(circ.bp_sys)) {
+      bp = estimate('Blood pressure', bp.about, [{ label: 'Systolic', value: circ.bp_sys }, { label: 'Diastolic', value: circ.bp_dia }], 'mmHg', EST.bp, bp.missing);
+    }
 
     var vitals = [
       banded('Heart rate', 'Number of heartbeats a minute at rest.', hr, 'bpm', BANDS.heart_rate, '60 to 100 bpm', { missing: clearer }),
-      banded('Breathing rate', 'Number of breaths a minute.', br, 'breaths/min', BANDS.breathing, '12 to 20 a minute', { missing: 'Not shown yet. This reading is still being checked on real scans.' }),
+      estimate('Breathing rate', 'Number of breaths a minute.', [{ value: br }], 'breaths/min', EST.breathing,
+        'No steady breathing rhythm was seen in this scan. Sit still and breathe normally for the whole scan.'),
       bp,
-      banded('Oxygen level', 'How much oxygen the blood is carrying (SpO2).', has(person.spo2) ? person.spo2 : null, '%', BANDS.spo2, '95% to 100%',
-        { source: 'From a pulse oximeter', missing: 'Not measured by the scan. Add a reading from a pulse oximeter.' })
+      has(person.spo2) || !has(o2Est)
+        ? banded('Oxygen level', 'How much oxygen the blood is carrying (SpO2).', has(person.spo2) ? person.spo2 : null, '%', BANDS.spo2, '95% to 100%',
+          { source: 'From a pulse oximeter', missing: 'Not measured by the scan. Add a reading from a pulse oximeter.' })
+        : estimate('Oxygen level', 'How much oxygen the blood is carrying (SpO2).', [{ value: o2Est }], '%', EST.spo2, '')
     ];
 
     var cardio = [
@@ -127,10 +159,16 @@ window.TwinReport = (function () {
         hrv && hrv.rmssd_ms != null ? Math.round(hrv.rmssd_ms) : null, 'ms', BANDS.rmssd, '19 to 75 ms', { missing: hrvMissing }),
       banded('Heart utilisation', 'Resting heart rate as a share of the maximum heart rate.',
         heart.heart_use_pct, '%', BANDS.heart_use, '33% to 55% at rest', { missing: clearer }),
-      banded('Mean arterial pressure', 'Average pressure in the arteries through one heartbeat.',
-        map, 'mmHg', BANDS.map, '70 to 100 mmHg', { source: 'From the BP reading', missing: 'Needs a blood pressure reading.' }),
+      has(map) || !has(circ.map)
+        ? banded('Mean arterial pressure', 'Average pressure in the arteries through one heartbeat.',
+          map, 'mmHg', BANDS.map, '70 to 100 mmHg', { source: 'From the BP reading', missing: 'Needs a blood pressure reading.' })
+        : estimate('Mean arterial pressure', 'Average pressure in the arteries through one heartbeat.', [{ value: circ.map }], 'mmHg', EST.map, ''),
       tile('pNN50', 'Share of neighbouring heartbeats that differ by more than 50 ms.', hrv && hrv.pnn50_pct != null ? Math.round(hrv.pnn50_pct) : null, '%', { missing: hrvMissing }),
       tile('VO2 max', 'Estimated fitness level, from resting and maximum heart rate.', heart.vo2_max, 'ml/kg/min', { missing: clearer }),
+      tile('Cardiac output', 'Estimated blood pumped by the heart in a minute, from heart rate, age and body size.', circ.cardiac_output_l, 'L/min',
+        { missing: hr ? 'The formula does not cover this heart rate, age and body size.' : clearer }),
+      tile('Stroke volume', 'Estimated blood pumped with each heartbeat, from heart rate, age and body size.', circ.stroke_volume_ml, 'ml',
+        { missing: hr ? 'The formula does not cover this heart rate, age and body size.' : clearer }),
       tile('Maximum heart rate', 'Highest heart rate expected for your age.', heart.max_hr, 'bpm'),
       tile('Target heart rate', 'Upper limit to aim for during exercise.', has(heart.target_hr) ? 'Up to ' + heart.target_hr : null, 'bpm'),
       tile('Heart rate reserve', 'Room between resting and maximum heart rate.', heart.hr_reserve, 'bpm', { missing: clearer })
@@ -158,8 +196,8 @@ window.TwinReport = (function () {
     ];
 
     var sections = [
-      { id: 'vitals', title: 'Key vitals', note: 'Heart rate is read by the scan.', rows: vitals },
-      { id: 'heart', title: 'Heart', note: 'Variation readings come from the scan. The others are worked out from your heart rate and age.', rows: cardio },
+      { id: 'vitals', title: 'Key vitals', note: showEst ? 'Heart rate is read by the scan. Readings marked Estimate are worked out, not measured.' : 'Heart rate is read by the scan.', rows: vitals },
+      { id: 'heart', title: 'Heart', note: 'Variation readings come from the scan. The others are worked out from your heart rate, age and body size.', rows: cardio },
       { id: 'stress', title: 'Stress', note: 'Read from the pattern of your heartbeats during the scan.', rows: stress },
       { id: 'body', title: 'Body', note: 'Worked out from the height, weight, waist, age and sex you entered.', rows: bodyRows }
     ];
@@ -167,7 +205,9 @@ window.TwinReport = (function () {
     sections.forEach(function (sec) { sec.rows.forEach(function (r) { if (r.state) { counted++; if (r.state === 'in') inRange++; } }); });
 
     return { sections: sections, summary: { inRange: inRange, counted: counted },
-      flat: { hr: hr, breathing: br, hrv: hrv, body: body, heart: heart, map: map } };
+      flat: { hr: hr, breathing: br, hrv: hrv, body: body, heart: heart, map: map,
+        // the estimates, kept apart from device readings all the way to the sheet
+        est: { bp_sys: circ.bp_sys, bp_dia: circ.bp_dia, map: circ.map, cardiac_output_l: circ.cardiac_output_l, stroke_volume_ml: circ.stroke_volume_ml, spo2: o2Est } } };
   }
 
   // ---------------------------------------------------------------- on screen
@@ -188,17 +228,23 @@ window.TwinReport = (function () {
   }
 
   function cardHtml(r) {
-    var got = r.value != null && r.value !== '', h = '<article class="card' + (got ? '' : ' card-missing') + '">';
+    var got = r.value != null && r.value !== '', h = '<article class="card' + (got ? (r.estimate ? ' card-est' : '') : ' card-missing') + '">';
     h += '<header class="card-head"><h3>' + esc(r.name) + '</h3><p>' + esc(r.about) + '</p></header>';
     if (!got) return h + '<div class="none">Not available</div><p class="need">' + esc(r.missing || '') + '</p></article>';
-    r.parts.forEach(function (part) {
+    r.parts.forEach(function (part, i) {
+      if (!part.place) {                 // an estimate: the number and the word "Estimate", no bar
+        h += '<div class="reading is-est">' + (part.label ? '<span class="part">' + esc(part.label) + '</span>' : '') +
+          '<span class="num">' + esc(show(part.value)) + '</span>' + (part.unit ? '<span class="unit">' + esc(part.unit) + '</span>' : '') +
+          (i === 0 ? '<span class="band">' + esc(r.badge || 'Estimate') + '</span>' : '') + '</div>';
+        return;
+      }
       var tone = part.place.ok ? 'is-in' : 'is-out';
       h += '<div class="reading ' + tone + '">' + (part.label ? '<span class="part">' + esc(part.label) + '</span>' : '') +
         '<span class="num">' + esc(show(part.value)) + '</span>' + (part.unit ? '<span class="unit">' + esc(part.unit) + '</span>' : '') +
         '<span class="band">' + esc(r.badge && !part.label ? r.badge : part.place.label) + '</span></div>' + barHtml(part);
     });
     if (r.tip) h += '<p class="tip">' + esc(r.tip) + '</p>';
-    if (r.source) h += '<p class="src">' + esc(r.source) + '</p>';
+    if (r.source) h += '<p class="src' + (r.estimate ? ' src-est' : '') + '">' + esc(r.source) + '</p>';
     return h + '</article>';
   }
 
@@ -346,7 +392,8 @@ window.TwinReport = (function () {
           var small = got ? (r.typical ? 'Typical: ' + latin(r.typical) : '') : latin(r.missing || '');
           doc.setFontSize(7.6);
           var smallLines = small ? doc.splitTextToSize(small, boxW - 8) : [];
-          var boxH2 = 8 + bars.length * 4.2 + smallLines.length * 3.4 + (got && r.source ? 3.4 : 0) + (smallLines.length || (got && r.source) ? 1.6 : 0);
+          var srcLines = got && r.source ? doc.splitTextToSize(latin(r.source), boxW - 8) : [];
+          var boxH2 = 8 + bars.length * 4.2 + smallLines.length * 3.4 + srcLines.length * 3.4 + (smallLines.length || srcLines.length ? 1.6 : 0);
           var rowH = Math.max(6 + aboutLines.length * 4.1, boxH2) + 5;
           need(rowH);
           // left: name and what it is
@@ -365,7 +412,7 @@ window.TwinReport = (function () {
             bars.forEach(function (part) { drawBar(part, boxX + 4, by, boxW - 8); by += 4.2; });
             doc.setFont('helvetica', 'normal'); doc.setFontSize(7.6); color(MUTED);
             if (smallLines.length) { doc.text(smallLines, boxX + 4, by + 2.2); by += smallLines.length * 3.4; }
-            if (r.source) doc.text(latin(r.source), boxX + 4, by + 2.2);
+            if (srcLines.length) doc.text(srcLines, boxX + 4, by + 2.2);
           } else {
             doc.setFont('helvetica', 'bold'); doc.setFontSize(10); color(MUTED); doc.text('Not available', boxX + 4, y + 5);
             doc.setFont('helvetica', 'normal'); doc.setFontSize(7.6); doc.text(smallLines, boxX + 4, y + 9.4);

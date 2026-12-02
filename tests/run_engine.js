@@ -57,7 +57,7 @@ for (const f of files) {
     sdnn: r.hrv ? r.hrv.sdnn_ms : NaN, sdnn_true: num(tru.sdnn_ref_ms), rmssd: r.hrv ? r.hrv.rmssd_ms : NaN, rmssd_true: num(tru.rmssd_ref_ms),
     pnn50: r.hrv ? r.hrv.pnn50_pct : NaN, pnn50_true: num(tru.pnn50_ref_pct),
     stress: r.hrv ? r.hrv.stress_index : NaN, stress_true: num(tru.stress_index_ref), stress_level: r.hrv ? r.hrv.stress_level : '', stress_level_true: tru.stress_level,
-    rr: r.breathing && r.breathing.ok ? r.breathing.rate : NaN, rr_any: r.breathing ? r.breathing.rate : NaN, rr_true: num(tru.respiratory_rate_true),
+    rr: r.breathing && r.breathing.ok ? r.breathing.rate : NaN, rr_any: r.breathing ? (r.breathing.ok ? r.breathing.rate : (r.breathing.unconfirmed != null ? r.breathing.unconfirmed : NaN)) : NaN, rr_true: num(tru.respiratory_rate_true),
     state: tru.scan_state, quality: tru.scan_quality, tone: tru.skin_tone_fitzpatrick, light: tru.lighting_type, fps: tru.container_fps,
     flicker: tru.flicker_present, movement: tru.movement, device: tru.device_model,
     measured_fps: r.timing ? r.timing.measured_fps : NaN, usable: r.usable_share, bg_rhythm: r.background_rhythm

@@ -27,6 +27,9 @@ const [, , out = '.', kind = 'phone', url = 'http://127.0.0.1:8765/index.html?no
   const person = { name: 'Asha Raman', age: 38, sex: 'Male', height_cm: 168, weight_kg: 73, waist_cm: 86.4, bp_sys: 118, bp_dia: 78, spo2: 96, device_pulse: 71, posture: 'Sitting' };
   const full = { ok: true, grade: 'High', heart_rate: 72.3, hrv: { sdnn_ms: 41.2, rmssd_ms: 33.5, pnn50_pct: 12.4, stress_index: 162, stress_level: 'Elevated' }, breathing: { ok: true, rate: 15.2 } };
   const partial = { ok: true, grade: 'Medium', heart_rate: 104.2, hrv: null, breathing: { ok: false } };
+  // a scan with nothing typed in from a device: blood pressure, oxygen and breathing show as estimates
+  const scanOnly = { ok: true, grade: 'Medium', heart_rate: 84.5, hrv: null, breathing: { ok: true, rate: 21, how: 'face size and brightness' }, spo2_estimate: { ratio: 0.85, value: 96 } };
+  const noDevice = Object.assign({}, person, { bp_sys: null, bp_dia: null, spo2: null, device_pulse: null, age: 39 });
   async function draw(res, p, tag) {
     await page.evaluate(([res, p]) => {
       const model = TwinReport.build(p, res);
@@ -48,16 +51,21 @@ const [, , out = '.', kind = 'phone', url = 'http://127.0.0.1:8765/index.html?no
   await draw(full, person, 'full');
   await draw(partial, Object.assign({}, person, { bp_sys: null, bp_dia: null, spo2: null, sex: 'Female', weight_kg: 88 }), 'partial');
 
-  // the PDF, as the Download button makes it
-  await draw(full, person, '');
-  const b64 = await page.evaluate(async () => {
-    const head = [['Name', 'Asha Raman'], ['Date of report', '2026-12-02'], ['Age', '38 years'], ['Sex', 'Male'], ['Org code', 'TEST-01'], ['Scan signal', 'Good'],
-      ['In typical range', window.__model.summary.inRange + ' of ' + window.__model.summary.counted + ' readings']];
-    const made = await TwinReport.pdf(window.__model, head, 'report.pdf');
-    const buf = new Uint8Array(await made.blob.arrayBuffer()); let s = ''; for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]);
-    return btoa(s);
-  });
-  fs.writeFileSync(`${out}/report.pdf`, Buffer.from(b64, 'base64'));
-  console.log('pdf bytes', Buffer.from(b64, 'base64').length, '| page errors:', JSON.stringify(errors));
+  await draw(scanOnly, noDevice, 'estimates');
+
+  // the PDF, as the Download button makes it: once with device readings, once with estimates
+  for (const [res, p, file, signal] of [[full, person, 'report.pdf', 'Good'], [scanOnly, noDevice, 'report_estimates.pdf', 'Fair']]) {
+    await draw(res, p, '');
+    const b64 = await page.evaluate(async ([file, signal, age]) => {
+      const head = [['Name', 'Asha Raman'], ['Date of report', '2026-12-02'], ['Age', age + ' years'], ['Sex', 'Male'], ['Org code', 'TEST-01'], ['Scan signal', signal],
+        ['In typical range', window.__model.summary.inRange + ' of ' + window.__model.summary.counted + ' readings']];
+      const made = await TwinReport.pdf(window.__model, head, file);
+      const buf = new Uint8Array(await made.blob.arrayBuffer()); let s = ''; for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]);
+      return btoa(s);
+    }, [file, signal, p.age]);
+    fs.writeFileSync(`${out}/${file}`, Buffer.from(b64, 'base64'));
+    console.log(file, 'bytes', Buffer.from(b64, 'base64').length);
+  }
+  console.log('page errors:', JSON.stringify(errors));
   await browser.close();
 })();

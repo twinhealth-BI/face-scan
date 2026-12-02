@@ -6,6 +6,8 @@
  *   heart rate, heart rate at the start and end of the scan, beat-to-beat intervals,
  *   heart rate variability (SDNN, RMSSD, pNN50), stress index, breathing rate
  *   and a quality grade that decides whether a reading is shown or withheld.
+ * It also gives an oxygen level by a published formula; that one is an estimate, not a measurement
+ * (see oxygenEstimate).
  * (It still takes the three skin boxes of page version 1 as well, so scans saved then can be replayed.)
  *
  * Works in the browser (window.TwinPulse) and in Node (require), so the same code is tested
@@ -21,7 +23,9 @@
  *      readings and at least two of the three sets of skin agree, and it stands clear of the next-best
  *      candidate (see "When is a reading shown?" in analyze).
  *   4. The heart rate is followed through the scan second by second, in 20-second windows, so a rate
- *      that is settling after activity is still read.
+ *      that is settling after activity is still read. (A second reading with 30-second windows was tried
+ *      on 2026-12-02: it gave more readings for weak pulses, but also let wrong ones through when there
+ *      was no pulse, 1 in 2,300 made-up scans and 9 in 500 with strong movement, so it is not used.)
  *   5. Parts of the scan with movement, a camera pause or a brightness jump are left out rather
  *      than failing the whole scan.
  */
@@ -31,7 +35,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var VERSION = 'twin-pulse-2.0';
+  var VERSION = 'twin-pulse-2.1';
   var FS = 30;                     // samples a second after resampling
   var HR_MIN = 42, HR_MAX = 190;   // heart rates searched, beats a minute
   // 20 s: twice as long as in version 1. A weak pulse stands twice as far above the noise in a window
@@ -581,6 +585,7 @@
       }
     }
     res.brightness_jump_share = jumps / N;
+
     var validShare = 0;
     for (i = 0; i < N; i++) validShare += valid[i];
     validShare /= N;
@@ -903,13 +908,12 @@
       }
     }
 
-    // ---- breathing rate
-    res.breathing = breathingRate({ lum: lum, valid: valid, beats: beats, hrv: hrv, gy: gy, gs: gs });
-    // Held back for now. On realistic test videos the slow drift of a head was taken for breathing: of 15
-    // videos with 16 breaths a minute, 5 got a breathing rate and none was within 2. The rate is still
-    // worked out and saved with the scan (candidate), so it can be checked against real scans and counted
-    // breaths before it is shown again.
-    if (!opts.show_breathing && res.breathing) { res.breathing.candidate = res.breathing.ok ? res.breathing.rate : null; res.breathing.ok = false; res.breathing.held_back = true; }
+    // ---- breathing rate (see breathingRate for when a rate is given)
+    res.breathing = breathingRate({ lum: lum, valid: valid, beats: beats, hrv: hrv, gy: gy, gs: gs, fromCells: !!(scan.cells && scan.cells.data) });
+    if (opts.hide_breathing && res.breathing) { res.breathing.candidate = res.breathing.ok ? res.breathing.rate : null; res.breathing.ok = false; res.breathing.held_back = true; }
+
+    // ---- oxygen level, estimate only (see oxygenEstimate)
+    res.spo2_estimate = oxygenEstimate(all, valid, hrLo, hrHi);
     return res;
   }
 
@@ -1141,17 +1145,61 @@
     };
   }
 
+  // ------------------------------------------------------------------ oxygen level, estimate only
+  // A camera with red, green and blue cannot measure oxygen the way a pulse oximeter does (which uses red and
+  // infra-red light through a finger). The published estimate for phone cameras is used here:
+  //   oxygen % = 100 - 5 x (size of the pulse in red, as a share of the red level,
+  //                         divided by the size of the pulse in blue, as a share of the blue level)
+  // The size of the pulse is taken as the swing of the colour in a narrow band around the followed heart
+  // rate. The two numbers 100 and 5 were fitted for a finger on a phone camera, not for a face, so this is
+  // an estimate and is shown as one. It is given only when the answer lies between 94 and 100: outside that
+  // the formula has most likely failed (with a weak pulse the ratio is mostly noise). So it cannot show a
+  // low oxygen level. On 380 synthetic scans it gave 93 to 98, mostly 95 and 96, whatever the true level.
+  function oxygenEstimate(c, valid, hrLo, hrHi) {
+    var f1 = Math.max(0.6, (hrLo - 6) / 60), f2 = Math.min(3.8, (hrHi + 6) / 60), L = Math.round(1.6 * FS), N = c.R.length, i;
+    function swing(x) {
+      var slow = runningMean(x, L), y = new Float64Array(N), sum = 0, sum2 = 0, cnt = 0;
+      for (i = 0; i < N; i++) y[i] = x[i] / (slow[i] || 1) - 1;
+      y = bandpass(y, FS, f1, f2, 0.1);
+      for (i = 0; i < N; i++) if (valid[i]) { sum += y[i]; sum2 += y[i] * y[i]; cnt++; }
+      return cnt > 100 ? Math.sqrt(Math.max(sum2 / cnt - (sum / cnt) * (sum / cnt), 0)) : 0;
+    }
+    var red = swing(c.R), blue = swing(c.B);
+    if (!(red > 0) || !(blue > 0)) return null;
+    var ratio = red / blue, value = 100 - 5 * ratio;
+    var whole = Math.round(value);
+    return { ratio: Math.round(ratio * 1000) / 1000, value: whole >= 94 && whole <= 100 ? whole : null };
+  }
+
   // ------------------------------------------------------------------ breathing
-  // Breathing shows up three ways: the head rises and falls slightly with each breath, the heartbeat
-  // gaps lengthen and shorten with each breath, and the face brightness drifts with each breath.
+  // Breathing shows up four ways:
+  //   face size           the face comes a little nearer and moves away again with each breath
+  //                       (used only with the cell capture of track.js, which follows size closely enough)
+  //   head rise and fall  the head rises and falls slightly with each breath
+  //   beat intervals      the heartbeat gaps lengthen and shorten with each breath (needs clean beats)
+  //   brightness          the brightness of the face drifts with each breath
   // Each gives a spectrum between 9 and 30 breaths a minute. (Slower rhythms are left out on purpose:
   // the camera's own exposure drift and the body's 10-second blood pressure rhythm both sit near 6 a minute.)
-  // The rate is given when the head movement shows a rhythm and one of the other two signs agrees with
-  // it within 2.5 breaths a minute, or when the head movement rhythm is very clear on its own.
+  //
+  // A sign counts when
+  //   - at least 0.45 of its slow movement sits within 1.5 a minute of its strongest rhythm (share),
+  //   - the first two thirds and the last two thirds of the scan give that rhythm within 1.5 a minute (drift),
+  //   - and the rhythm is 10.5 a minute or faster (at the slow end of the range a drifting head looks the same).
+  // A rate is given when two signs that count agree within 1.5 a minute and at least one of them is a
+  // movement sign (face size, head rise and fall); or when head rise and fall counts on its own with a
+  // share of 0.65 or more.
+  //
+  // How this was checked: 400 synthetic scans with a known breathing rate of 10 to 23 a minute: a rate was
+  // given for 334, the largest error was 0.7. Fifteen realistic test videos, in which slow head drift is far
+  // stronger than the breathing movement: no rate given. The first real scan (2026-12-02): face size and
+  // brightness both at 21 a minute. Until more real scans have been checked against counted breaths, the
+  // page shows the rate marked as an estimate.
   function breathingRate(d) {
     var fsB = 4, lo = 0.15, hi = 0.5, sources = [], i;
-    function spectrum(x) {
+    var MIN_SHARE = 0.45, MAX_DRIFT = 1.5, MIN_RATE = 10.5, AGREE = 1.5, ALONE = 0.65;
+    function spectrum(x, noParts) {
       var n = x.length, m = 2048, re = new Float64Array(m), im = new Float64Array(m), w = hann(n), mu = mean(x), q;
+      if (n < 40) return null;
       for (q = 0; q < n; q++) re[q] = (x[q] - mu) * w[q];
       fft(re, im, false);
       var b0 = Math.ceil(lo / fsB * m), b1 = Math.floor(hi / fsB * m), p = [], tot = 0;
@@ -1159,7 +1207,18 @@
       if (tot <= 0) return null;
       var bi = 0;
       for (q = 1; q < p.length; q++) if (p[q] > p[bi]) bi = q;
-      return { p: p.map(function (v) { return v / tot; }), rate: (bi + b0) * fsB / m * 60, peak: p[bi] / (tot / p.length), b0: b0, m: m };
+      // share: how much of all the slow movement sits within 1.5 a minute of the strongest rhythm (0 to 1).
+      // One steady rhythm gives 0.8 or more; drift with no rhythm gives 0.2 or less.
+      var wd = Math.round(1.5 / 60 / (fsB / m)), near = 0;
+      for (q = Math.max(0, bi - wd); q <= Math.min(p.length - 1, bi + wd); q++) near += p[q];
+      var out = { p: p.map(function (v) { return v / tot; }), rate: (bi + b0) * fsB / m * 60, peak: p[bi] / (tot / p.length), share: near / tot, b0: b0, m: m };
+      // drift: how far the rhythm of the first two thirds and of the last two thirds of the scan lie from
+      // the rhythm of the whole scan, in breaths a minute. Breathing keeps its pace; a head that drifts does not.
+      if (!noParts) {
+        var k2 = Math.round(n * 2 / 3), a = spectrum(Array.prototype.slice.call(x, 0, k2), true), b = spectrum(Array.prototype.slice.call(x, n - k2), true);
+        out.drift = a && b ? Math.max(Math.abs(a.rate - out.rate), Math.abs(b.rate - out.rate)) : 99;
+      }
+      return out;
     }
     function decimate(x) {        // 30 a second -> 4 a second, keeping only 5 to 42 cycles a minute
       var y = bandpass(x, FS, 0.12, 0.6, 0.04), out = [], step = FS / fsB;
@@ -1187,27 +1246,38 @@
         if (s2) { s2.name = 'beat intervals'; sources.push(s2); }
       }
     }
-    // 3. head rise and fall
+    // 3. head rise and fall, as a share of the width of the face
+    // 4. the face coming a little nearer and moving away again with each breath, seen as a change of its size
     if (d.gy && d.gs) {
-      var hy = new Float64Array(N);
-      for (i = 0; i < N; i++) hy[i] = d.gy[i] / (d.gs[i] || 1);
+      var hy = new Float64Array(N), hs = new Float64Array(N), sm = runningMean(d.gs, Math.round(12 * FS)), meanSize = mean(d.gs) || 1;
+      for (i = 0; i < N; i++) { hy[i] = d.gy[i] / meanSize; hs[i] = d.gs[i] / (sm[i] || 1) - 1; }
       var s3 = spectrum(decimate(hy));
-      if (s3) { s3.name = 'head movement'; sources.push(s3); }
+      if (s3) { s3.name = 'head rise and fall'; sources.push(s3); }
+      var s4 = d.fromCells ? spectrum(decimate(hs)) : null;
+      if (s4) { s4.name = 'face size'; sources.push(s4); }
     }
     if (!sources.length) return { ok: false };
-    var brief = sources.map(function (s) { return { name: s.name, rate: round1(s.rate), peak: round1(s.peak) }; });
+    var brief = sources.map(function (s) { return { name: s.name, rate: round1(s.rate), peak: round1(s.peak), share: Math.round(s.share * 100) / 100, drift: round1(s.drift) }; });
     function find(name) { for (var q = 0; q < sources.length; q++) if (sources[q].name === name) return sources[q]; return null; }
-    var head = find('head movement'), gaps = find('beat intervals'), bright = find('brightness');
-    function near(a, b) { return a && b && Math.abs(a.rate - b.rate) <= 2.5; }
-    var rate = null, agreeing = 0;
-    if (head && head.peak >= 4 && (near(head, gaps) || near(head, bright))) {
-      var other = near(head, gaps) ? gaps : bright;
-      rate = (head.rate * head.peak + other.rate * other.peak) / (head.peak + other.peak);
-      agreeing = near(head, gaps) && near(head, bright) ? 3 : 2;
-    } else if (head && head.peak >= 10) {
-      rate = head.rate; agreeing = 1;
+    function counts(x) { return !!x && x.share >= MIN_SHARE && x.drift <= MAX_DRIFT && x.rate >= MIN_RATE; }
+    var movement = [find('face size'), find('head rise and fall')].filter(counts);
+    var others = [find('beat intervals'), find('brightness')].filter(counts);
+    var all = movement.concat(others), best = null, a, b;
+    for (a = 0; a < all.length; a++) for (b = a + 1; b < all.length; b++) {
+      if (a >= movement.length) continue;                      // at least one of the two is a movement sign
+      if (Math.abs(all[a].rate - all[b].rate) > AGREE) continue;
+      var sc = all[a].share + all[b].share;
+      if (!best || sc > best.score) best = { score: sc, rate: (all[a].rate * all[a].share + all[b].rate * all[b].share) / sc, how: all[a].name + ' and ' + all[b].name };
     }
-    return { ok: rate != null, rate: rate != null ? round1(rate) : (head ? round1(head.rate) : null), agreeing_sources: agreeing, sources: brief };
+    var head = find('head rise and fall'), rate = null, agreeing = 0, how = '';
+    if (best) {
+      rate = best.rate; how = best.how;
+      all.forEach(function (x) { if (Math.abs(x.rate - rate) <= AGREE) agreeing++; });
+    } else if (counts(head) && head.share >= ALONE) { rate = head.rate; agreeing = 1; how = 'head rise and fall alone'; }
+    // when no rate is given: the one sign that counts but stands alone, kept for checking later (never shown as a reading)
+    var lone = rate == null ? movement.concat(others).sort(function (x, y) { return y.share - x.share; })[0] : null;
+    return { ok: rate != null, rate: rate != null ? round1(rate) : null, agreeing_sources: agreeing, how: how,
+      unconfirmed: lone ? round1(lone.rate) : null, unconfirmed_from: lone ? lone.name : '', sources: brief };
   }
 
   return { analyze: analyze, setsFromCells: setsFromCells, version: VERSION, _parts: { findBeats: findBeats, timingNoise: timingNoise, crossStats: crossStats, intervalStats: intervalStats, bandpass: bandpass, FS: FS } };

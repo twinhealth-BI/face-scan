@@ -343,7 +343,11 @@
       ['Pulse clearness', two(q.margin) + ' (1.3 or more is needed)'],
       ['Agreement', (q.readings_agree != null ? q.readings_agree : 0) + ' of 3 ways of reading, ' + (q.areas_agree != null ? q.areas_agree : 0) + ' of 3 sets of skin'],
       ['Closest rate found', res.ok ? Math.round(res.heart_rate) + ' bpm, shown as the heart rate'
-        : (res.hr_unconfirmed != null ? Math.round(res.hr_unconfirmed) + ' bpm, not sure enough to show' : 'none')]
+        : (res.hr_unconfirmed != null ? Math.round(res.hr_unconfirmed) + ' bpm, not sure enough to show' : 'none')],
+      ['Breathing', !res.breathing ? 'not worked out (needs a heart rate first)'
+        : res.breathing.ok ? Math.round(res.breathing.rate) + ' a minute, from ' + res.breathing.how
+        : res.breathing.unconfirmed != null ? 'not shown: only ' + res.breathing.unconfirmed_from + ' gave a steady rhythm (' + Math.round(res.breathing.unconfirmed) + ' a minute)'
+        : 'no steady rhythm seen']
     ];
     box.hidden = false;
     box.innerHTML = '<h2>Test link</h2><dl>' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>'; }).join('') + '</dl>';
@@ -461,14 +465,19 @@
       movement_pct: pct(res.movement_share), usable_pct: pct(res.usable_share),
       strength_db: q.strength_db, margin: q.margin, readings_agree: q.readings_agree, areas_agree: q.areas_agree, beat_gap_bpm: q.beat_gap_bpm,
       beat_timing_error_ms: q.beat_timing_error_ms,
-      start_epoch_ms: state.startEpoch, engine: window.TwinPulse.version, page: cfg.PAGE_VERSION
+      start_epoch_ms: state.startEpoch, engine: window.TwinPulse.version, page: cfg.PAGE_VERSION,
+      // estimates by formula, kept apart from device readings (see calc.js circulation and engine.js oxygenEstimate).
+      // They are saved whenever they can be worked out, also next to a device reading, so the two can be compared.
+      bp_sys_est: m.est.bp_sys, bp_dia_est: m.est.bp_dia, map_est: m.est.map, stroke_volume_est: m.est.stroke_volume_ml,
+      cardiac_output_est: m.est.cardiac_output_l, spo2_est: m.est.spo2,
+      breathing_how: res.ok && res.breathing && res.breathing.ok ? res.breathing.how : ''
     };
     var item = {
       values: v,
       details: {
         scan_id: state.scanId, ok: res.ok, reason: res.reason, grade: res.grade, quality: res.quality, timing: res.timing, areas: res.areas,
         hr_track: res.hr_track, beat_times_s: res.beat_times_s, beats_clean_share: res.beats_clean_share, hrv: res.hrv, hrv_check: res.hrv_check,
-        breathing: res.breathing, hr_unconfirmed: res.hr_unconfirmed, octave_corrected: res.octave_corrected, background_rhythm: res.background_rhythm,
+        breathing: res.breathing, spo2_estimate: res.spo2_estimate, hr_unconfirmed: res.hr_unconfirmed, octave_corrected: res.octave_corrected, background_rhythm: res.background_rhythm,
         face_lost_share: res.face_lost_share, brightness_jump_share: res.brightness_jump_share, capture: meta, cells: cellNotes(res.cells)
       },
       signal: scan.t.length ? Store.packSignal(scan) : '',

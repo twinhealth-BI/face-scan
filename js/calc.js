@@ -4,6 +4,8 @@
  * Everything here is arithmetic on what the person typed (age, sex, height, weight, waist)
  * and on what the scan measured (resting heart rate). Each formula is a published one and is
  * written out in words next to the code, so the sheet and the report can be checked by hand.
+ * The estimates of blood pressure and cardiac output (circulation, below) are formulas too, not
+ * measurements; read the notes above that function before relying on them.
  *
  * Works in the browser (window.TwinCalc) and in Node (require).
  */
@@ -88,6 +90,46 @@
     return out;
   }
 
+  /*
+   * Estimates of the circulation by formula. These are NOT measurements: they are worked out from the
+   * heart rate read by the scan and from age, height and weight, with the formula of US patent 9,485,345
+   * ("vital sign measurement utilizing mobile phone sensors") as used in open-source camera apps. The page
+   * shows them marked "Estimate", apart from readings taken with a BP monitor.
+   *
+   *   Ejection time in ms           = 364.5 - 1.23 x heart rate
+   *   Body surface area in m2       = 0.007184 x (weight in kg to the power 0.425) x (height in cm to the power 0.725)
+   *   Stroke volume in ml           = 0.25 x (ejection time - 35) - 0.62 x heart rate + 40.4 x body surface area - 0.51 x age - 6.6
+   *   Cardiac output in litres/min  = stroke volume x heart rate divided by 1000
+   *   Pulse pressure in mmHg        = stroke volume divided by (0.013 x weight - 0.007 x age - 0.004 x heart rate + 1.307)
+   *   Mean pressure in mmHg         = 83.25 for everyone (4.5 litres a minute x 18.5, the fixed values of the formula)
+   *   Systolic in mmHg              = mean pressure + two thirds of the pulse pressure
+   *   Diastolic in mmHg             = mean pressure - one third of the pulse pressure
+   *
+   * What to know about them:
+   *   - Blood pressure by this formula stays in a narrow band for everybody (for men about 97/68 to 115/76)
+   *     and falls when the heart rate rises. It cannot show high or low blood pressure.
+   *   - The mean pressure is the same number for everyone.
+   *   - Checked against one Aurae report (heart rate 53, age 38, 168 cm, 73 kg): the formula gives systolic
+   *     113.6 where the report shows 114, and cardiac output 4.29 where the report shows 8.6 (twice as much).
+   * No estimate is given when the stroke volume comes out below 30 ml or above 130 ml (inputs the formula
+   * was not made for).
+   */
+  function circulation(p, restingHr) {
+    var none = { stroke_volume_ml: null, cardiac_output_l: null, pulse_pressure: null, bp_sys: null, bp_dia: null, map: null };
+    var hr = restingHr, w = p.weight_kg, h = p.height_cm, a = p.age;
+    if (!hr || !w || !h || !a) return none;
+    var et = 364.5 - 1.23 * hr;
+    var bsa = 0.007184 * Math.pow(w, 0.425) * Math.pow(h, 0.725);
+    var sv = 0.25 * (et - 35) - 0.62 * hr + 40.4 * bsa - 0.51 * a - 6.6;
+    if (!(sv >= 30 && sv <= 130)) return none;
+    var pp = sv / (0.013 * w - 0.007 * a - 0.004 * hr + 1.307), mean = 4.5 * 18.5;
+    if (!(pp > 0 && pp < 100)) return none;
+    return {
+      stroke_volume_ml: r(sv, 0), cardiac_output_l: r(sv * hr / 1000, 1), pulse_pressure: r(pp, 0),
+      bp_sys: r(mean + 2 * pp / 3, 0), bp_dia: r(mean - pp / 3, 0), map: r(mean, 0)
+    };
+  }
+
   // Mean arterial pressure = diastolic + (systolic - diastolic) divided by 3 (needs a cuff reading)
   function meanArterialPressure(sys, dia) { return sys && dia ? r(dia + (sys - dia) / 3, 1) : null; }
 
@@ -102,5 +144,5 @@
     return r(200 * upper, 1);
   }
 
-  return { body: body, heart: heart, meanArterialPressure: meanArterialPressure, pnn50FromRmssd: pnn50FromRmssd, round: r };
+  return { body: body, heart: heart, circulation: circulation, meanArterialPressure: meanArterialPressure, pnn50FromRmssd: pnn50FromRmssd, round: r };
 });

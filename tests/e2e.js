@@ -5,7 +5,7 @@
  * Nothing reaches the real sheet: what the page tries to send is caught here and checked instead
  * (how many deliveries, and that each one is within the size the form accepts).
  *
- * Usage: node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder> [phone|laptop] [label] [url]
+ * Usage: [NO_DEVICE=1] node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder> [phone|laptop] [label] [url]
  */
 const { chromium, devices } = require('playwright');
 const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'http://127.0.0.1:8765/index.html?org=TEST-01'] = process.argv;
@@ -30,8 +30,11 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
   await page.fill('#i-height-cm', '168');
   await page.fill('#i-weight', '73');
   await page.fill('#i-waist', '34');
-  await page.click('details.more summary');
-  await page.fill('#i-sys', '114'); await page.fill('#i-dia', '74'); await page.fill('#i-spo2', '97'); await page.fill('#i-dpulse', String(Math.round(parseFloat(expected))));
+  // device readings are typed in unless NO_DEVICE=1 is set (then blood pressure and oxygen show as estimates)
+  if (!process.env.NO_DEVICE) {
+    await page.click('details.more summary');
+    await page.fill('#i-sys', '114'); await page.fill('#i-dia', '74'); await page.fill('#i-spo2', '97'); await page.fill('#i-dpulse', String(Math.round(parseFloat(expected))));
+  }
   await page.check('#i-consent');
   await page.click('button[type=submit]');
   await page.waitForSelector('#s-ready.is-on');
@@ -57,6 +60,8 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
     const s = window.TwinScanState, r = s.res;
     return { ok: r.ok, grade: r.grade, reason: r.reason, hr: r.heart_rate, unconfirmed: r.hr_unconfirmed, quality: r.quality, timing: r.timing, hrv: r.hrv, check: r.hrv_check, breathing: r.breathing,
       meta: s.scan.meta, values: s.lastValues, saved: document.getElementById('saved').textContent, status: s.saveStatus, summary: s.model.summary,
+      oxygen: r.spo2_estimate, estimates: s.model.flat.est,
+      shown: Array.from(document.querySelectorAll('#report .card')).map(c => c.querySelector('h3').textContent + ': ' + (c.querySelector('.none') ? 'not available' : Array.from(c.querySelectorAll('.num')).map(n => n.textContent).join('/') + (c.querySelector('.is-est') ? ' (estimate)' : ''))),
       sizes: window.TwinStore.deliveries(s.lastItem).map(d => window.TwinStore.encode(d).length), signalChars: s.lastItem.signal.length,
       testBox: document.getElementById('diag').hidden ? '' : document.getElementById('diag').innerText.replace(/\n+/g, ' | ') };
   });
@@ -68,6 +73,8 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
   console.log('  capture', JSON.stringify(out.meta));
   console.log('  variation shown', JSON.stringify(out.hrv), '| worked out', JSON.stringify(out.check));
   console.log('  breathing', JSON.stringify(out.breathing));
+  console.log('  oxygen estimate', JSON.stringify(out.oxygen), '| formula estimates', JSON.stringify(out.estimates));
+  console.log('  cards on screen:', out.shown.join(' | '));
   console.log('  summary', JSON.stringify(out.summary), '| posture', out.values.posture, '| values sent', Object.keys(out.values).length);
   console.log('  sending: page says "' + out.saved + '" (' + out.status + '); deliveries caught', sent.length, 'sizes', sent.map(b => b.length).join(', '), '| planned sizes', out.sizes.join(', '), '| signal characters', out.signalChars);
   if (sent.length) { const first = new URLSearchParams(sent[0]); const rec = JSON.parse(first.get('entry.1263414640')); console.log('  first delivery: kind', rec.kind, 'scan', rec.values.scan_id, 'heart rate', rec.values.heart_rate, 'details chars', (first.get('entry.1546343863') || '').length);

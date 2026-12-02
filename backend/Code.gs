@@ -12,7 +12,8 @@
  *
  * Tabs
  *   Scans           one row per scan attempt, with or without a reading. Columns are listed in SECTIONS below.
- *   Accuracy check  counts, and the comparison of scan heart rate with a pulse device, worked out by
+ *   Accuracy check  counts, the comparison of scan heart rate with a pulse device, and the comparison of
+ *                   the formula estimates (blood pressure, oxygen) with device readings, worked out by
  *                   sheet formulas from "Scans".
  *   Column guide    what every column holds and how it is worked out (written from SECTIONS).
  *   Raw data        exactly what the page sent for each scan, including the colour signal, so any
@@ -25,7 +26,8 @@
  * while it was off, run "processPending".
  *
  * To add a column: add a line at the END of the last section, run setup, and send a value with the
- * same key from the page (saveToSheet in js/app.js).
+ * same key from the page (saveToSheet in js/app.js). Columns are never put in the middle: the rows
+ * already in the sheet would no longer sit under their headers.
  *
  * @OnlyCurrentDoc
  */
@@ -67,7 +69,7 @@ var SECTIONS = [
     ['heart_rate', 'Heart rate (bpm)', 'int', 'Beats a minute over the whole scan, read from the colour of the skin of the forehead, cheeks and chin.'],
     ['heart_rate_start', 'Heart rate, first 10 s (bpm)', 'int', 'Heart rate at the start of the scan. Shows whether the rate drifted during the scan.'],
     ['heart_rate_end', 'Heart rate, last 10 s (bpm)', 'int', 'Heart rate at the end of the scan.'],
-    ['breathing_rate', 'Breathing rate (breaths/min)', 'int', 'Empty since page version 2.0: the reading is held back until it has been checked on real scans. The rate the engine worked out is kept in the details of the scan (Raw data tab, breathing, candidate).'],
+    ['breathing_rate', 'Breathing rate (breaths/min)', 'int', 'From the small movement of the face with each breath. Filled when two signs of breathing (face size, head rise and fall, brightness, heartbeat gaps) show the same steady rhythm within 1.5 a minute. Shown on the report as an estimate until it has been checked against counted breaths on real scans. Empty for page version 2.0.'],
     ['sdnn', 'SDNN (ms)', 'num1', 'Spread of the gaps between heartbeats, after taking off what camera noise adds. Filled only when its expected error is 4 ms or less.'],
     ['rmssd', 'RMSSD (ms)', 'num1', 'Typical change from one heartbeat gap to the next, after taking off what camera noise adds. Filled only when its expected error is 3 ms or less, which needs a very clean signal.'],
     ['pnn50', 'pNN50 (%)', 'num1', 'Share of neighbouring heartbeat gaps that differ by more than 50 ms. Filled together with RMSSD.'],
@@ -134,6 +136,15 @@ var SECTIONS = [
   ]],
   ['Added by this script', [
     ['saved_at', 'Saved at (IST)', 'stamp', 'When the row reached the sheet, India time.']
+  ]],
+  ['Estimates by formula (not measured)', [
+    ['bp_sys_est', 'Systolic BP, formula estimate (mmHg)', 'int', 'NOT a measurement. Worked out from the scan heart rate, age, height and weight (formula of US patent 9,485,345): 83.25 plus two thirds of the pulse pressure. Pulse pressure = stroke volume estimate divided by (0.013 x weight - 0.007 x age - 0.004 x heart rate + 1.307). It stays between about 93 and 121 for everybody and falls when heart rate rises, so it cannot show high blood pressure. Filled whenever the scan gave a heart rate and the formula covers the inputs, also when a cuff reading was typed in, so the two can be compared on the Accuracy check tab.'],
+    ['bp_dia_est', 'Diastolic BP, formula estimate (mmHg)', 'int', 'NOT a measurement. 83.25 minus one third of the pulse pressure (same formula as the systolic estimate). Stays between about 64 and 78 for everybody.'],
+    ['map_est', 'Mean arterial pressure, formula estimate (mmHg)', 'int', 'NOT a measurement. The formula takes 83 for everybody (4.5 litres a minute x 18.5).'],
+    ['stroke_volume_est', 'Stroke volume, formula estimate (ml)', 'int', 'NOT a measurement. 0.25 x (ejection time - 35) - 0.62 x heart rate + 40.4 x body surface area - 0.51 x age - 6.6. Ejection time in ms = 364.5 - 1.23 x heart rate. Body surface area in m2 = 0.007184 x weight to the power 0.425 x height in cm to the power 0.725. Empty when it comes out below 30 or above 130.'],
+    ['cardiac_output_est', 'Cardiac output, formula estimate (L/min)', 'num1', 'NOT a measurement. Stroke volume estimate x heart rate divided by 1000.'],
+    ['spo2_est', 'SpO2, formula estimate (%)', 'int', 'NOT a measurement. 100 minus 5 x (size of the pulse in red divided by size of the pulse in blue, each as a share of its colour level). The two numbers were fitted for a finger on a phone camera, not for a face. Kept only when it lies between 94 and 100. On test scans it lands between 93 and 98 whatever the true oxygen level.'],
+    ['breathing_how', 'Breathing rate read from', 'text', 'Which signs of breathing agreed for the breathing rate in this row, for example "face size and brightness".']
   ]]
 ];
 
@@ -395,7 +406,7 @@ function check_(ss, cols) {
 
   var sheet = tab_(ss, CHECK);
   grow_(sheet, 4);
-  if (sheet.getMaxRows() < 40) sheet.insertRowsAfter(sheet.getMaxRows(), 40 - sheet.getMaxRows());
+  if (sheet.getMaxRows() < 55) sheet.insertRowsAfter(sheet.getMaxRows(), 55 - sheet.getMaxRows());
   sheet.getRange(1, 1, sheet.getMaxRows(), 4).clearContent().clearFormat();
 
   var rows = [
@@ -435,13 +446,35 @@ function check_(ss, cols) {
       '=IF(B' + r + '=0,"",AVERAGE(ARRAYFORMULA(ABS(FILTER(' + gap + ',' + grade + '=$A' + r + ',ISNUMBER(' + gap + '))))))',
       '=IF(B' + r + '=0,"",COUNTIFS(' + grade + ',$A' + r + ',' + gap + ',">="&-$B$27,' + gap + ',"<="&$B$27)/B' + r + ')']);
   });
+  // formula estimates against device readings (rows 36 to 50)
+  var sysE = col('bp_sys_est'), sysC = col('bp_sys'), diaE = col('bp_dia_est'), diaC = col('bp_dia'), o2E = col('spo2_est'), o2C = col('spo2');
+  function both(a, b) { return 'SUMPRODUCT(ISNUMBER(' + a + ')*ISNUMBER(' + b + '))'; }
+  function gapOf(a, b) { return 'ARRAYFORMULA(ABS(FILTER(' + a + '-' + b + ',ISNUMBER(' + a + '),ISNUMBER(' + b + '))))'; }
+  rows.push(['', '', '', '']);                                                                           // 35
+  rows.push(['Formula estimates against device readings', '', '', '']);                                  // 36
+  rows.push(['Uses the scans where a cuff or oximeter reading was typed in. The estimates are worked out by formula, not measured.', '', '', '']);  // 37
+  rows.push(['Scans with a cuff reading and a blood pressure estimate', '=' + both(sysE, sysC), '', '']); // 38
+  rows.push(['Systolic: average gap between estimate and cuff (mmHg)', '=IF(B38=0,"",AVERAGE(' + gapOf(sysE, sysC) + '))', '', '']);   // 39
+  rows.push(['Systolic: largest gap (mmHg)', '=IF(B38=0,"",MAX(' + gapOf(sysE, sysC) + '))', '', '']);   // 40
+  rows.push(['Diastolic: average gap between estimate and cuff (mmHg)', '=IF(B38=0,"",AVERAGE(' + gapOf(diaE, diaC) + '))', '', '']);  // 41
+  rows.push(['Blood pressure match limit (mmHg)', 10, '', '']);                                          // 42
+  rows.push(['Share of systolic estimates within the limit', '=IF(B38=0,"",SUMPRODUCT(ISNUMBER(' + sysE + ')*ISNUMBER(' + sysC + ')*(ABS(' + sysE + '-' + sysC + ')<=B42))/B38)', '', '']);   // 43
+  rows.push(['Cuff readings of 140 or above (systolic) that also have an estimate', '=SUMPRODUCT(ISNUMBER(' + sysE + ')*ISNUMBER(' + sysC + ')*(' + sysC + '>=140))', '', '']);            // 44
+  rows.push(['Of those, estimates that were also 140 or above', '=SUMPRODUCT(ISNUMBER(' + sysE + ')*ISNUMBER(' + sysC + ')*(' + sysC + '>=140)*(' + sysE + '>=140))', '', '']);              // 45
+  rows.push(['Scans with an oximeter reading and an oxygen estimate', '=' + both(o2E, o2C), '', '']);    // 46
+  rows.push(['Oxygen: average gap between estimate and oximeter (%)', '=IF(B46=0,"",AVERAGE(' + gapOf(o2E, o2C) + '))', '', '']);     // 47
+  rows.push(['Oximeter readings below 95 that also have an estimate', '=SUMPRODUCT(ISNUMBER(' + o2E + ')*ISNUMBER(' + o2C + ')*(' + o2C + '<95))', '', '']);                               // 48
+  rows.push(['Of those, estimates that were also below 95', '=SUMPRODUCT(ISNUMBER(' + o2E + ')*ISNUMBER(' + o2C + ')*(' + o2C + '<95)*(' + o2E + '<95))', '', '']);                          // 49
   sheet.getRange(1, 1, rows.length, 4).setValues(rows);
 
   sheet.getRange('A1').setFontSize(14).setFontWeight('bold').setFontColor(NAVY);
   sheet.getRange('A2').setFontColor('#6A6F8A');
-  sheet.getRange('A22').setFontColor('#6A6F8A');
-  ['A4:D4', 'A12:D12', 'A21:D21', 'A32:D32'].forEach(function (a) { headerStyle_(sheet.getRange(a)); });
-  sheet.getRange('B5:B34').setHorizontalAlignment('right');
+  sheet.getRange('A22').setFontColor('#6A6F8A'); sheet.getRange('A37').setFontColor('#6A6F8A');
+  ['A4:D4', 'A12:D12', 'A21:D21', 'A32:D32', 'A36:D36'].forEach(function (a) { headerStyle_(sheet.getRange(a)); });
+  sheet.getRange('B5:B49').setHorizontalAlignment('right');
+  sheet.getRange('B39:B41').setNumberFormat('0.0'); sheet.getRange('B47').setNumberFormat('0.0'); sheet.getRange('B43').setNumberFormat('0%');
+  sheet.getRange('B42').setBackground(INPUT).setNote('Limit chosen for this check: an estimate within 10 mmHg of the cuff counts as a match. Change it if another limit is wanted.');
+  sheet.getRange('A45').setNote('Shows whether the formula can pick out high blood pressure. The formula stays between about 93 and 121 for everybody, so this is expected to be 0.');
   sheet.getRange('B7').setNumberFormat('0%'); sheet.getRange('B28').setNumberFormat('0%'); sheet.getRange('B30').setNumberFormat('0%');
   sheet.getRange('D33:D34').setNumberFormat('0%');
   sheet.getRange('B24:B26').setNumberFormat('0.0'); sheet.getRange('C33:C34').setNumberFormat('0.0');

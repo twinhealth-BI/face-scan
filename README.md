@@ -28,15 +28,81 @@ device ("hold the phone", "tilt the screen") change to match.
 | Reading | Where it comes from |
 |---|---|
 | Heart rate | Measured by the scan (colour of the skin of the forehead, cheeks and chin) |
-| Breathing rate | Not shown for now (see below). Worked out from the rise and fall of the head and saved with the scan |
+| Breathing rate | Read by the scan from the small movement of the face with each breath. Marked "Estimate" until it has been checked against counted breaths |
 | SDNN, stress index | Measured by the scan, shown only when beat timing is steady enough |
 | RMSSD, pNN50 | Measured by the scan, shown only on a very clean signal |
 | Max, target and reserve heart rate, heart utilisation, VO2 max | Worked out from heart rate and age |
 | BMI, waist-to-height, ABSI, body fat, lean mass, body water, blood volume, ideal weight, resting energy | Worked out from the details typed in |
-| Blood pressure, oxygen level, mean arterial pressure | Only when typed in from a device. The scan does not measure them. |
+| Blood pressure, oxygen level, mean arterial pressure | From a device when typed in. Otherwise worked out by formula and marked "Estimate". The scan does not measure them (see Estimates by formula) |
+| Cardiac output, stroke volume | Worked out by formula from heart rate, age, height and weight (see Estimates by formula) |
 
-A reading that cannot be trusted is shown as "Not available" with what is needed to get it.
+Three kinds of reading are kept apart on the screen and in the PDF: measured (with a typical range and
+a verdict), worked out from the details typed in (small tiles), and estimates (the word "Estimate", no
+verdict, not counted in "readings in the typical range"). A reading with nothing behind it is shown as
+"Not available" with what is needed to get it.
 Every formula is written out in words in `js/calc.js`, and the ranges behind the bars in `js/report.js`.
+
+## Estimates by formula
+
+Blood pressure, mean arterial pressure, cardiac output, stroke volume and oxygen level are not
+measured by the scan. They are worked out by formula so the report is complete, and they are marked
+as estimates. A reading typed in from a BP monitor or pulse oximeter always takes their place.
+`SHOW_ESTIMATES: false` in `js/config.js` hides all of them, and the breathing rate estimate.
+
+**Blood pressure, stroke volume, cardiac output** (`js/calc.js`, `circulation`). From the heart rate
+read by the scan and from age, height and weight. The formula is the one in US patent 9,485,345
+("911 services and vital sign measurement utilizing mobile phone sensors and applications"), as used
+in open-source camera apps such as HealthWatcher:
+
+| Value | How it is worked out |
+|---|---|
+| Ejection time (ms) | 364.5 − 1.23 × heart rate |
+| Body surface area (m2) | 0.007184 × weight in kg to the power 0.425 × height in cm to the power 0.725 |
+| Stroke volume (ml) | 0.25 × (ejection time − 35) − 0.62 × heart rate + 40.4 × body surface area − 0.51 × age − 6.6 |
+| Cardiac output (L/min) | stroke volume × heart rate ÷ 1000 |
+| Pulse pressure (mmHg) | stroke volume ÷ (0.013 × weight − 0.007 × age − 0.004 × heart rate + 1.307) |
+| Mean pressure (mmHg) | 83.25 for everyone (4.5 litres a minute × 18.5, fixed in the formula) |
+| Systolic (mmHg) | mean pressure + two thirds of the pulse pressure |
+| Diastolic (mmHg) | mean pressure − one third of the pulse pressure |
+
+What these estimates can and cannot tell (`node tests/test_calc.js` prints the figures):
+
+- The blood pressure estimate stays in a narrow band for everybody. Over heart rates 45 to 120, ages
+  20 to 80, 45 to 120 kg and 145 to 190 cm it runs from 93/64 to 121/78. It cannot show high or low
+  blood pressure.
+- It falls when the heart rate rises (in all 1,894 pairs tried).
+- Mean arterial pressure is 83 for everyone.
+- For about a quarter of that range of people the formula gives no answer (stroke volume below 30 ml
+  or above 130 ml); the reading then says "Not available".
+- Checked against one Aurae report (heart rate 53, age 38, 168 cm, 73 kg): the formula gives systolic
+  113.6 where the report shows 114, and cardiac output 4.29 L/min where the report shows 8.6 (twice as
+  much). Its diastolic is 68 where the report shows 74.
+
+For scale: a 2025 study trained a model on face video of 134 heart patients, filmed with a DSLR
+camera at 60 frames a second, and still reported an average systolic error of about 11 mmHg and found
+about half of the patients with raised pressure ([arXiv 2503.00890](https://arxiv.org/abs/2503.00890)).
+A formula with no signal from the blood pressure itself cannot do better.
+
+**Oxygen level** (`js/engine.js`, `oxygenEstimate`): 100 − 5 × (size of the pulse in red ÷ size of the
+pulse in blue), each size taken as a share of its colour level. This is the estimate used by
+phone-camera apps with a finger on the lens; the numbers 100 and 5 were not fitted for a face. It is
+kept only when it lies between 94 and 100. On 380 synthetic scans it gave 93 to 98 (mostly 95 and 96)
+whatever the true level, and on test videos made with a red-to-blue ratio that should give 97 it gave
+95 or 96. It cannot show a low oxygen level.
+
+**Breathing rate** (`js/engine.js`, `breathingRate`) is read from the scan itself, not from a formula:
+the face comes nearer and moves away with each breath (seen as a change of its size), the head rises
+and falls, the brightness of the face drifts, and the heartbeat gaps lengthen and shorten. A rate is
+given when two of these signs show the same steady rhythm within 1.5 a minute. Checks so far: 250
+synthetic scans with a known rate of 10 to 23 a minute: given for 206, average error 0.1, none more
+than 2 off. Fifteen realistic test videos, where slow head drift is far stronger than the breathing
+movement: not given. The first real scan (2026-12-02): face size and brightness both at 21 a minute.
+It stays marked as an estimate until real scans have been checked against counted breaths.
+
+**Checking the estimates against devices.** The sheet keeps each estimate in its own column, next to
+the device reading when one was typed in. The Accuracy check tab compares them: average gap between
+estimate and cuff, share within 10 mmHg, and how many cuff readings of 140 or above also had an
+estimate of 140 or above.
 
 ## How the scan reads the pulse
 
@@ -65,6 +131,17 @@ skin was about 10 times noisier than in the test scans used until then. Version 
 was found again. Version 2.0 (steps 1 to 4 above) was built from those measurements. A check of
 version 2.0 against a pulse device on real faces is still to be done; the Accuracy check tab of the
 sheet does it whenever a device pulse is typed in before the scan.
+
+**First real scan with version 2.0** (2026-12-02, laptop camera, all 36 cells saved with `&diag`):
+heart rate 85, signal Fair. The pulse was 0.047% of the skin level in green, with red, green and blue
+in the proportions 0.39 : 1 : 0.74 (blood gives about 0.43 : 1 : 0.69). No device pulse was typed in,
+so the 85 is not yet checked against a device. Two things were learned and changed in version 2.1:
+
+- 135 of the 1,800 camera frames were lost, one for each run of the face finder, although a run took
+  only 13 ms. During the scan the face finder now runs every 2 seconds instead of every 0.4.
+- The reading was close to the line: with 2% of its frames left out at random it came 12 times in 16.
+  A second reading with 30-second windows made it firm (16 in 16), but on made-up scans with no pulse
+  it let wrong readings through (1 in 2,300, and 9 in 500 with strong movement), so it is not used.
 
 **Realistic test videos.** A face picture moved, lit and filmed with the noise measured on the real
 scans (`tests/make_test_video.py`), with a pulse of known rate and size, as a laptop, a steady phone
@@ -116,11 +193,6 @@ with an average error of 2.6 ms. Taken from the same videos after video compress
 much of the pulse: a heart rate for 122, all within 1.7 bpm. (The page reads the camera directly, with
 no video compression in between.)
 
-**Breathing rate is held back.** On the realistic test videos the slow drift of the head was taken
-for breathing: of 15 videos with 16 breaths a minute, 5 got a breathing rate and none was within 2.
-The rate is still worked out and saved with each scan, and will be shown again once it has been
-checked on real scans against counted breaths.
-
 Raw readings of SDNN and RMSSD from a camera come out too high, because every small error in timing a
 beat adds to them. The engine takes that added amount off and shows the reading only when what is
 left can be trusted; with a weak pulse they are shown as "Not available".
@@ -131,10 +203,13 @@ Google Sheet "Twin Face Scan":
 
 | Tab | What it holds |
 |---|---|
-| Scans | One row per scan attempt, with or without a reading (77 columns) |
-| Accuracy check | Counts, reasons for no reading, and scan heart rate against device pulse |
+| Scans | One row per scan attempt, with or without a reading (84 columns) |
+| Accuracy check | Counts, reasons for no reading, scan heart rate against device pulse, formula estimates against device readings |
 | Column guide | What every column holds and how it is worked out |
 | Raw data | Exactly what the page sent, including the colour signal, so any reading can be worked out again |
+
+Formula estimates have their own block of columns at the end of the Scans tab, each headed
+"formula estimate", so they are never mixed with device readings.
 
 How a scan travels: the page sends it through a Google Form that members never see. The form writes
 into the Raw data tab, and the script inside the sheet (`backend/Code.gs`) checks it and adds the row
@@ -160,8 +235,8 @@ with that Scan ID (and without `"what":"cells"`), order them by `part`, and join
 | `js/config.js` | Settings: scan length, where scans are sent |
 | `js/camera.js` | Camera, face finding, reading the face window for every frame |
 | `js/track.js` | Keeping 36 skin cells on the same skin, to a small part of a pixel |
-| `js/engine.js` | Which cells count, heart rate, beat timing, variation readings, quality grade |
-| `js/calc.js` | Body and heart calculations |
+| `js/engine.js` | Which cells count, heart rate, beat timing, variation readings, quality grade, breathing rate, oxygen estimate |
+| `js/calc.js` | Body and heart calculations, and the formula estimates of blood pressure and cardiac output |
 | `js/report.js` | Results screen and PDF report |
 | `js/store.js` | Sending a scan to the sheet |
 | `js/app.js` | The flow from details to results |
@@ -183,13 +258,13 @@ with that Scan ID (and without `"what":"cells"`), order them by `part`, and join
 
 ```
 node tests/test_backend.js      sheet script: tabs, typed rows, no formulas from typed text, no double rows
-node tests/test_calc.js         body and heart calculations against a sample report
+node tests/test_calc.js         body and heart calculations and the formula estimates against a sample report
 node tests/signal_bench.js js/engine.js --n 300 --A 0,0.06,0.1      engine on made-up cell signals: none shown without a pulse, how many with a weak one
 python3 tests/make_test_video.py <folder> <name> --picture face.png --kind mac --hr 72 --pulse 0.06      a realistic test video with a known pulse
 node tests/run_video.js <folder> <name>                  capture and engine on such a video
-node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder>     whole page in a browser with the video as the camera
+node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder>     whole page in a browser with the video as the camera (NO_DEVICE=1 in front: no device readings typed in, so the estimates show)
 node tests/run_engine.js <traces folder> <scans.csv>     engine against the earlier synthetic scans (three-box format)
-node tests/shot_results.js <pictures folder>             pictures of the screens and the PDF
+node tests/shot_results.js <pictures folder>             pictures of the screens and two PDFs: with device readings, and with estimates
 node tests/width_check.js <pictures folder>              every screen at nine widths, 320 to 1280: nothing may stick out sideways
 node tests/wording_check.js <pictures folder>            phone or computer wording on phones, a tablet and laptops
 ```

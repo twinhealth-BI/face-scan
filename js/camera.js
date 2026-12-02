@@ -161,11 +161,12 @@ window.TwinCamera = (function () {
     // with no face finder, the face is taken to be where the on-screen oval is
     if (tracking === 'guide' && !tr.hasFace()) tr.aim(guideGeometry(W, H));
 
-    // What else this frame has time for: finding the face (a few times a second) or the background (every
-    // frame on most devices), never both, so no frame has two slow steps. Finding the face takes 10 to 15 ms
-    // on most devices and far longer on a few, so it is done at most every 0.3 s and never for more than a
-    // tenth of the time. The tracker does not wait for it: it only needs the face finder to start and as a check.
-    var slot = frameCount % 6, detectEvery = clamp(detectCost * 10, 300, 2500);
+    // What else this frame has time for: finding the face or the background (every frame on most devices),
+    // never both, so no frame has two slow steps. Finding the face takes 10 to 15 ms on most devices and far
+    // longer on a few, so while the person is lining up it is done at most every 0.3 s and never for more
+    // than a tenth of the time. The tracker does not wait for it: it only needs the face finder to start
+    // and as a check. During the scan the check is made every 2 s only (see detectGap).
+    var slot = frameCount % 6, detectEvery = detectGap();
     var detectNow = !!detector && tNow - lastDetectAt >= detectEvery && (slot === 0 || tNow - lastDetectAt >= detectEvery + 250);
     var bgWanted = !detectNow && (frameCount + 3) % bgEvery === 0;
 
@@ -273,8 +274,12 @@ window.TwinCamera = (function () {
   }
 
   function luma(c) { return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; }
+  // Time between two runs of the face finder, in ms. During the scan it is 2 s or more: on a real laptop
+  // (scan of 2026-12-02) every run of the face finder cost one camera frame, 135 frames of 1,800, although
+  // the run itself took 13 ms. The tracker holds the face in between.
+  function detectGap() { var g = clamp(detectCost * 10, 300, 2500); return recording ? Math.max(2000, g) : g; }
   // how long after the last find the face still counts as seen: two rounds of the face finder, at least 1 s
-  function seenFor() { return Math.max(1000, 2 * clamp(detectCost * 10, 300, 2500) + 400); }
+  function seenFor() { return Math.max(1000, 2 * detectGap() + 400); }
 
   // ---------------------------------------------------------------- what the page shows while positioning
   function status(W, H, tNow) {
