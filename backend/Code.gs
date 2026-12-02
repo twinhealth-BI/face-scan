@@ -67,11 +67,11 @@ var SECTIONS = [
     ['heart_rate', 'Heart rate (bpm)', 'int', 'Beats a minute over the whole scan, read from the colour of the forehead and cheeks.'],
     ['heart_rate_start', 'Heart rate, first 10 s (bpm)', 'int', 'Heart rate at the start of the scan. Shows whether the rate drifted during the scan.'],
     ['heart_rate_end', 'Heart rate, last 10 s (bpm)', 'int', 'Heart rate at the end of the scan.'],
-    ['breathing_rate', 'Breathing rate (breaths/min)', 'int', 'Filled only when at least two of the three breathing signs agree.'],
-    ['sdnn', 'SDNN (ms)', 'num1', 'Spread of the times between heartbeats. Filled only when beat timing is steady enough.'],
-    ['rmssd', 'RMSSD (ms)', 'num1', 'Typical change from one heartbeat gap to the next. Filled only when beat timing is steady enough.'],
-    ['pnn50', 'pNN50 (%)', 'num1', 'Share of neighbouring heartbeat gaps that differ by more than 50 ms.'],
-    ['stress_index', 'Stress index', 'int', 'Baevsky stress index from the heartbeat gaps. Below 50 low, 50 to 150 normal, 150 to 500 elevated, above 500 high.'],
+    ['breathing_rate', 'Breathing rate (breaths/min)', 'int', 'From the slight rise and fall of the head with each breath. Filled only when another sign (heartbeat gaps or face brightness) agrees within 2.5 breaths a minute, or the head rhythm is very clear on its own.'],
+    ['sdnn', 'SDNN (ms)', 'num1', 'Spread of the gaps between heartbeats, after taking off what camera noise adds. Filled only when its expected error is 4 ms or less.'],
+    ['rmssd', 'RMSSD (ms)', 'num1', 'Typical change from one heartbeat gap to the next, after taking off what camera noise adds. Filled only when its expected error is 3 ms or less, which needs a very clean signal.'],
+    ['pnn50', 'pNN50 (%)', 'num1', 'Share of neighbouring heartbeat gaps that differ by more than 50 ms. Filled together with RMSSD.'],
+    ['stress_index', 'Stress index', 'int', 'Baevsky stress index from the heartbeat gaps. Below 50 low, 50 to 150 normal, 151 to 500 elevated, above 500 high. Filled together with SDNN.'],
     ['stress_level', 'Stress level', 'text', 'Low, Normal, Elevated or High, from the stress index.']
   ]],
   ['Worked out from heart rate and age', [
@@ -127,7 +127,7 @@ var SECTIONS = [
     ['readings_agree', 'Readings agreeing (of 3)', 'int', 'How many of the three ways of reading the pulse give the same rate.'],
     ['areas_agree', 'Skin areas agreeing', 'int', 'How many of the skin areas (forehead, two cheeks) give the same rate.'],
     ['beat_gap_bpm', 'Counted beats vs followed rate (bpm)', 'num1', 'Rate from counting single beats minus the followed rate. Near zero when the beats are clean.'],
-    ['beat_timing_error_ms', 'Beat timing error (ms)', 'num1', 'How far the forehead and the cheeks disagree on when each beat happens. Small values mean the variation readings can be trusted.'],
+    ['beat_timing_error_ms', 'Beat timing error (ms)', 'num1', 'Typical error in timing one heartbeat, worked out from how far the pulse stands above the noise next to it. SDNN needs roughly 16 ms or less, RMSSD roughly 7 ms or less.'],
     ['start_epoch_ms', 'Scan start (epoch ms)', 'int', 'Scan start as milliseconds since 1970-01-01 UTC, for joining with device files.'],
     ['engine', 'Engine version', 'text', 'Version of the pulse reading code.'],
     ['page', 'Page version', 'text', 'Version of the scan page.']

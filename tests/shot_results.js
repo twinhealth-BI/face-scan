@@ -1,0 +1,63 @@
+/*
+ * Takes pictures of the screens that do not need a camera: details, get ready, and the results
+ * (drawn from made-up readings), plus the PDF report. For looking at the layout.
+ *
+ * Usage: node tests/shot_results.js <folder for pictures> [phone|laptop] [url]
+ */
+const { chromium, devices } = require('playwright');
+const fs = require('fs');
+const [, , out = '.', kind = 'phone', url = 'http://127.0.0.1:8765/index.html?nosave&org=TEST-01'] = process.argv;
+
+(async () => {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext(kind === 'phone' ? { ...devices['Pixel 7'] } : { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto(url);
+  await page.screenshot({ path: `${out}/${kind}_1_details.png`, fullPage: true });
+  await page.fill('#i-name', 'Asha Raman'); await page.fill('#i-mobile', '98765 43210'); await page.fill('#i-email', 'asha.raman@example.com');
+  await page.fill('#i-age', '38'); await page.check('input[name=sex][value=Male]', { force: true });
+  await page.fill('#i-height-cm', '168'); await page.fill('#i-weight', '73'); await page.fill('#i-waist', '34');
+  await page.check('#i-consent'); await page.click('button[type=submit]');
+  await page.waitForSelector('#s-ready.is-on');
+  await page.screenshot({ path: `${out}/${kind}_2_ready.png`, fullPage: true });
+
+  const person = { name: 'Asha Raman', age: 38, sex: 'Male', height_cm: 168, weight_kg: 73, waist_cm: 86.4, bp_sys: 118, bp_dia: 78, spo2: 96, device_pulse: 71, posture: 'Sitting' };
+  const full = { ok: true, grade: 'High', heart_rate: 72.3, hrv: { sdnn_ms: 41.2, rmssd_ms: 33.5, pnn50_pct: 12.4, stress_index: 162, stress_level: 'Elevated' }, breathing: { ok: true, rate: 15.2 } };
+  const partial = { ok: true, grade: 'Medium', heart_rate: 104.2, hrv: null, breathing: { ok: false } };
+  async function draw(res, p, tag) {
+    await page.evaluate(([res, p]) => {
+      const model = TwinReport.build(p, res);
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('is-on'));
+      document.getElementById('s-result').classList.add('is-on');
+      document.getElementById('retry').hidden = true; document.getElementById('report-wrap').hidden = false;
+      TwinReport.render(document.getElementById('report'), model, [['Name', p.name], ['Age', p.age + ' years'], ['Sex', p.sex], ['Date', '2026-12-02']],
+        { tone: res.grade === 'High' ? '' : 'is-fair', text: res.grade === 'High' ? 'Scan signal: good.' : 'Scan signal: fair. For the most accurate reading, scan again in brighter light, keeping still.' });
+      window.__model = model;
+      window.scrollTo(0, 0);
+    }, [res, p]);
+    if (!tag) return;
+    for (const id of ['vitals', 'heart', 'stress', 'body']) {
+      await page.click('#tab-' + id);
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: `${out}/${kind}_3_${tag}_${id}.png`, fullPage: true });
+    }
+  }
+  await draw(full, person, 'full');
+  await draw(partial, Object.assign({}, person, { bp_sys: null, bp_dia: null, spo2: null, sex: 'Female', weight_kg: 88 }), 'partial');
+
+  // the PDF, as the Download button makes it
+  await draw(full, person, '');
+  const b64 = await page.evaluate(async () => {
+    const head = [['Name', 'Asha Raman'], ['Date of report', '2026-12-02'], ['Age', '38 years'], ['Sex', 'Male'], ['Org code', 'TEST-01'], ['Scan signal', 'Good'],
+      ['In typical range', window.__model.summary.inRange + ' of ' + window.__model.summary.counted + ' readings']];
+    const made = await TwinReport.pdf(window.__model, head, 'report.pdf');
+    const buf = new Uint8Array(await made.blob.arrayBuffer()); let s = ''; for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]);
+    return btoa(s);
+  });
+  fs.writeFileSync(`${out}/report.pdf`, Buffer.from(b64, 'base64'));
+  console.log('pdf bytes', Buffer.from(b64, 'base64').length, '| page errors:', JSON.stringify(errors));
+  await browser.close();
+})();

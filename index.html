@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#F6F3F9">
+<title>Twin Face Scan</title>
+<link rel="icon" type="image/png" href="img/twin-mark.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main id="app">
+
+  <header class="top">
+    <img src="img/twin-logo.png" alt="Twin Health" class="logo" width="115" height="40">
+    <ol class="steps" aria-label="Progress">
+      <li data-step="details" class="is-now">Details</li>
+      <li data-step="scan">Scan</li>
+      <li data-step="report">Results</li>
+    </ol>
+  </header>
+
+  <!-- 1. details -->
+  <section id="s-details" class="screen is-on" aria-labelledby="h-details">
+    <div class="intro">
+      <svg class="intro-art" viewBox="0 0 120 150" aria-hidden="true">
+        <ellipse cx="60" cy="75" rx="46" ry="62" fill="none" stroke="#2D4079" stroke-opacity=".22" stroke-width="3"/>
+        <path d="M60 13 A46 62 0 0 1 60 137 A46 62 0 0 1 60 13" fill="none" stroke="#AD2576" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="38 100"/>
+        <path d="M22 80h18l6-16 9 34 8-24 5 6h30" fill="none" stroke="#2D4079" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div>
+        <h1 id="h-details">Face scan</h1>
+        <p class="lead">Look at your phone for one minute. The scan reads your heart rate and breathing from your face and shows your results straight away.</p>
+      </div>
+    </div>
+    <p class="privacy">Your video stays on this phone. Only the readings are saved.</p>
+
+    <form id="f-details" novalidate>
+      <div class="field">
+        <label for="i-name">Full name</label>
+        <input id="i-name" name="name" type="text" autocomplete="name" autocapitalize="words" required>
+        <p class="err" data-for="name"></p>
+      </div>
+      <div class="field">
+        <label for="i-mobile">Mobile number</label>
+        <div class="with-prefix"><span class="prefix">+91</span><input id="i-mobile" name="mobile" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="14" required></div>
+        <p class="err" data-for="mobile"></p>
+      </div>
+      <div class="field">
+        <label for="i-email">Email</label>
+        <input id="i-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" required>
+        <p class="err" data-for="email"></p>
+      </div>
+
+      <div class="pair">
+        <div class="field">
+          <label for="i-age">Age</label>
+          <div class="with-suffix"><input id="i-age" name="age" type="number" inputmode="numeric" min="18" max="95" required><span class="suffix">years</span></div>
+          <p class="err" data-for="age"></p>
+        </div>
+        <div class="field">
+          <span class="label" id="l-sex">Sex</span>
+          <div class="seg" role="radiogroup" aria-labelledby="l-sex">
+            <label><input type="radio" name="sex" value="Male" required><span>Male</span></label>
+            <label><input type="radio" name="sex" value="Female"><span>Female</span></label>
+          </div>
+          <p class="err" data-for="sex"></p>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label for="i-height-cm" id="l-height">Height</label>
+          <div class="seg seg-small" role="radiogroup" aria-label="Height unit">
+            <label><input type="radio" name="height_unit" value="cm" checked><span>cm</span></label>
+            <label><input type="radio" name="height_unit" value="ft"><span>ft in</span></label>
+          </div>
+        </div>
+        <div id="h-cm" class="with-suffix"><input id="i-height-cm" name="height_cm" type="number" inputmode="decimal" step="0.1"><span class="suffix">cm</span></div>
+        <div id="h-ft" class="pair pair-tight" hidden>
+          <div class="with-suffix"><input id="i-height-ft" name="height_ft" type="number" inputmode="numeric" aria-label="Feet"><span class="suffix">ft</span></div>
+          <div class="with-suffix"><input id="i-height-in" name="height_in" type="number" inputmode="decimal" step="0.5" aria-label="Inches"><span class="suffix">in</span></div>
+        </div>
+        <p class="err" data-for="height"></p>
+      </div>
+
+      <div class="pair">
+        <div class="field">
+          <div class="label-row"><label for="i-weight">Weight</label></div>
+          <div class="with-suffix"><input id="i-weight" name="weight" type="number" inputmode="decimal" step="0.1" required><span class="suffix">kg</span></div>
+          <p class="err" data-for="weight"></p>
+        </div>
+        <div class="field">
+          <div class="label-row">
+            <label for="i-waist">Waist</label>
+            <div class="seg seg-small" role="radiogroup" aria-label="Waist unit">
+              <label><input type="radio" name="waist_unit" value="in" checked><span>in</span></label>
+              <label><input type="radio" name="waist_unit" value="cm"><span>cm</span></label>
+            </div>
+          </div>
+          <div class="with-suffix"><input id="i-waist" name="waist" type="number" inputmode="decimal" step="0.5" required><span class="suffix" id="waist-suffix">in</span></div>
+          <p class="err" data-for="waist"></p>
+        </div>
+      </div>
+      <p class="help">Waist is measured around the navel. Your trouser waist size is close enough.</p>
+
+      <div class="field">
+        <label for="i-member">Twin member ID <span class="opt">if you have one</span></label>
+        <input id="i-member" name="member_id" type="text" inputmode="numeric" autocomplete="off">
+      </div>
+
+      <details class="more">
+        <summary>Add readings from a BP monitor or pulse oximeter</summary>
+        <p class="help">The scan does not measure blood pressure or oxygen level. If you have a device with you, take the reading now and enter it. It will appear on your report.</p>
+        <div class="pair">
+          <div class="field"><label for="i-sys">Systolic</label><div class="with-suffix"><input id="i-sys" name="bp_sys" type="number" inputmode="numeric"><span class="suffix">mmHg</span></div></div>
+          <div class="field"><label for="i-dia">Diastolic</label><div class="with-suffix"><input id="i-dia" name="bp_dia" type="number" inputmode="numeric"><span class="suffix">mmHg</span></div></div>
+        </div>
+        <div class="pair">
+          <div class="field"><label for="i-spo2">Oxygen level</label><div class="with-suffix"><input id="i-spo2" name="spo2" type="number" inputmode="numeric"><span class="suffix">%</span></div></div>
+          <div class="field"><label for="i-dpulse">Pulse on device</label><div class="with-suffix"><input id="i-dpulse" name="device_pulse" type="number" inputmode="numeric"><span class="suffix">bpm</span></div></div>
+        </div>
+        <p class="err" data-for="device"></p>
+      </details>
+
+      <label class="check">
+        <input type="checkbox" name="consent" id="i-consent" required>
+        <span>I agree to Twin Health using these details and my scan readings to prepare my report and to improve the scan.</span>
+      </label>
+      <p class="err" data-for="consent"></p>
+
+      <button type="submit" class="btn btn-primary">Continue to scan</button>
+    </form>
+  </section>
+
+  <!-- 2. get ready -->
+  <section id="s-ready" class="screen" aria-labelledby="h-ready">
+    <h1 id="h-ready">Get ready</h1>
+    <p class="lead">Sitting and rested gives the most accurate reading.</p>
+
+    <fieldset class="posture">
+      <legend>How are you right now?</legend>
+      <label><input type="radio" name="posture" value="Sitting" checked>
+        <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="4.6" r="2.1"/><path d="M9 8.2v6.3h5.6V20M5.5 11v9M5.5 14.5H9"/></svg>Sitting</span></label>
+      <label><input type="radio" name="posture" value="Standing">
+        <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4.2" r="2.1"/><path d="M12 7.8v7.2M8.5 10.2h7M12 15l-2.4 6M12 15l2.4 6"/></svg>Standing</span></label>
+      <label><input type="radio" name="posture" value="After a walk">
+        <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="4.2" r="2.1"/><path d="M13 7.8l-1.2 6.4 3.4 2.4.8 4.6M11.8 14.2l-2.2 3.2-2.4 3M9 10.6l4-2.8 2.6 3.2 2.6.8"/></svg>After a walk</span></label>
+      <label><input type="radio" name="posture" value="After exercise">
+        <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.1"/><path d="M12 8.6v6M5.5 6.2l3 4.2h7l3-4.2M12 14.6l-3 6.4M12 14.6l3 6.4"/></svg>After exercise</span></label>
+    </fieldset>
+    <p class="help" id="posture-help">After a walk or exercise, sit for a few minutes first. The typical ranges in your results are for a body at rest.</p>
+
+    <ul class="tips">
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M5.2 18.8l2.1-2.1M16.7 7.3l2.1-2.1"/></svg>
+        <div><h3>Face the light</h3><p>Sit facing a window or a lamp. No bright light behind you.</p></div></li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="6.5" ry="8.5"/><path d="M9.3 10.5h.01M14.7 10.5h.01M9.5 15c1.5 1.2 3.5 1.2 5 0"/></svg>
+        <div><h3>Show your whole face</h3><p>Take off glasses, mask and cap. Move hair off your forehead.</p></div></li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="2.5" width="9" height="19" rx="2"/><path d="M11 18.5h2"/></svg>
+        <div><h3>Hold the phone at eye level</h3><p>Rest your elbows on a table, keep still and breathe normally.</p></div></li>
+    </ul>
+    <button type="button" class="btn btn-primary" id="b-open">Open camera</button>
+    <p class="help center">Your browser will ask to use the camera. Tap Allow.</p>
+    <button type="button" class="btn btn-quiet" id="b-back-details">Back to details</button>
+  </section>
+
+  <!-- 3. scan -->
+  <section id="s-scan" class="screen" aria-labelledby="h-scan">
+    <h1 id="h-scan" class="sr-only">Scan</h1>
+    <div class="stage" id="stage">
+      <video id="video" playsinline muted></video>
+      <div class="guide" id="guide">
+        <svg viewBox="0 0 300 400" aria-hidden="true">
+          <ellipse cx="150" cy="200" rx="145" ry="195" class="ring-bg"/>
+          <path d="M150 5 A145 195 0 0 1 150 395 A145 195 0 0 1 150 5" class="ring" id="ring" pathLength="100"/>
+        </svg>
+      </div>
+      <div class="count" id="count" hidden></div>
+    </div>
+    <p class="hint" id="hint" role="status" aria-live="polite">Getting the camera ready</p>
+    <div class="meter">
+      <canvas id="trace" width="600" height="96" aria-hidden="true"></canvas>
+      <div class="timer"><span id="pct"></span><small id="timer"></small></div>
+    </div>
+    <button type="button" class="btn btn-quiet" id="b-start-anyway" hidden>Start the scan anyway</button>
+    <button type="button" class="btn btn-quiet" id="b-cancel">Cancel</button>
+  </section>
+
+  <!-- 4. result -->
+  <section id="s-result" class="screen" aria-labelledby="h-result">
+    <h1 id="h-result" class="sr-only">Result</h1>
+
+    <div id="retry" hidden>
+      <h2 class="retry-title">No reading this time</h2>
+      <p class="lead" id="retry-why"></p>
+      <ul class="retry-tips" id="retry-tips"></ul>
+      <button type="button" class="btn btn-primary" id="b-retry">Scan again</button>
+      <button type="button" class="btn btn-quiet" id="b-report-anyway">See my results without the scan readings</button>
+    </div>
+
+    <div id="report-wrap" hidden>
+      <div id="report" class="results"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-primary" id="b-pdf">Download PDF report</button>
+        <button type="button" class="btn btn-secondary" id="b-again">Scan again</button>
+        <button type="button" class="btn btn-quiet" id="b-new">Scan another person</button>
+      </div>
+      <p class="saved" id="saved" role="status"></p>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p>For wellness information only. Not a medical diagnosis.</p>
+  </footer>
+</main>
+
+<script src="js/config.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/calc.js"></script>
+<script src="js/camera.js"></script>
+<script src="js/store.js"></script>
+<script src="js/report.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
