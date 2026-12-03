@@ -200,7 +200,7 @@ window.TwinReport = (function () {
         { missing: hr ? 'The formula does not cover this heart rate, age and body size.' : clearer }),
       tile('Stroke volume', 'Blood pumped with each heartbeat.', circ.stroke_volume_ml, 'ml',
         { missing: hr ? 'The formula does not cover this heart rate, age and body size.' : clearer }),
-      tile('Maximum heart rate', 'The fastest the heart can beat.', heart.max_hr, 'bpm'),
+      tile('Maximum heart rate', 'Highest heart rate in all-out exercise, not at rest.', heart.max_hr, 'bpm'),
       tile('Target heart rate', 'Upper limit to aim for during exercise.', has(heart.target_hr) ? 'Up to ' + heart.target_hr : null, 'bpm'),
       tile('Heart rate reserve', 'Room between resting and maximum heart rate.', heart.hr_reserve, 'bpm', { missing: clearer })
     ];
