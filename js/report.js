@@ -14,36 +14,29 @@
  *   calculated blood pressure, mean arterial pressure and oxygen level when no device reading was typed in;
  *              SDNN, RMSSD, pNN50, the stress index and the breathing rate when the scan could not measure them
  *              (then the usual value for the person's age, sex and heart rate). Shown in place like the others,
- *              with one line under the number saying where it comes from, and with no typical range and no
- *              verdict: the blood pressure formula gives between 93 and 121 for everybody, so it must never tell
- *              anyone that their blood pressure is in the typical range. Not counted in the summary. The
+ *              with no typical range and no verdict: the blood pressure formula gives between 93 and 121 for
+ *              everybody, so it must never tell anyone that their blood pressure is in the typical range. The note
+ *              at the top of each tab says which of its values were worked out and not measured. Not counted in
+ *              the summary. The
  *              formulas are in calc.js (circulation, typicalVariation, typicalBreathing) and engine.js
  *              (oxygenEstimate), each with what it can and cannot tell. A measured reading, or one typed in from
  *              a device, always takes the place of a calculated one. SHOW_ESTIMATES: false in config.js hides
  *              them all.
  *              Up to version 2.4 a calculated value also carried the word "Estimate" in a grey pill and a grey
- *              box. Since 2.5 the line under the number says where it comes from, and there is no label.
+ *              box. In 2.5 and 2.6 a line under each number said where it came from; since 2.7 the note at the
+ *              top of the tab says it once, and the cards carry the number alone.
  * A weak reading of the heart rate (since version 2.6; engine.js, WEAK) is shown the same way as a calculated
- * value: the number and a line saying it may be off, no typical range, no verdict, not counted in the
- * summary. So is the heart utilisation worked out from it. No oxygen level is worked out from a weak pulse.
+ * value, with no typical range, no verdict and not counted in the summary, and it is the one number that keeps
+ * a line under it: "Read from a weak pulse signal, so it may be off." So is the heart utilisation worked out
+ * from it (without the line).
  * A value that is neither measured nor calculated says what is needed to get it.
  */
 window.TwinReport = (function () {
   'use strict';
   var calc = window.TwinCalc, cfg = window.TWIN_CONFIG || {};
-  // where a calculated value comes from: the one line under the number (see the top of this file)
-  var CALC = {
-    bp: 'Worked out from your heart rate, age, height and weight, not measured. For your own reading, use a BP monitor.',
-    map: 'Worked out from the blood pressure above.',
-    spo2: 'Worked out from the colours of the pulse signal, not measured. For your own reading, use a pulse oximeter.',
-    breathing: 'Counted from the small movement of your face with each breath.',
-    breathing_usual: 'The usual value for your age, sex and heart rate. Your breaths could not be counted in this scan.',
-    variation: 'The usual value for your age, sex and heart rate, not measured in this scan.',
-    stress: 'Worked out from the usual heartbeat variation for your age, sex and heart rate, not measured in this scan.',
-    // a weak reading of the scan (engine.js, WEAK): the number with this line, no typical range and no verdict
-    hr_weak: 'Read from a weak pulse signal, so it may be off.',
-    heart_use_weak: 'Worked out from the heart rate above.'
-  };
+  // the one line kept under a number: a weak reading of the heart rate (engine.js, WEAK). Where the other
+  // calculated values come from is said once, in the note at the top of their tab (see the top of this file).
+  var CALC = { hr_weak: 'Read from a weak pulse signal, so it may be off.' };
 
   function has(v) { return v != null && v !== '' && isFinite(v); }
 
@@ -158,11 +151,11 @@ window.TwinReport = (function () {
     var bp = { name: 'Blood pressure', about: 'Force of the blood on the walls of the arteries.',
       value: hasBp ? person.bp_sys + '/' + person.bp_dia : null, unit: 'mmHg', typical: 'Below 120/80 mmHg',
       state: hasBp ? (pSys.ok && pDia.ok ? 'in' : 'out') : '',
-      source: 'From a BP monitor', missing: 'Not measured by the scan. Add a reading from a BP monitor.',
+      missing: 'Not measured by the scan. Add a reading from a BP monitor.',
       parts: [{ label: 'Systolic', value: hasBp ? person.bp_sys : null, unit: 'mmHg', bar: BANDS.systolic, place: pSys },
         { label: 'Diastolic', value: hasBp ? person.bp_dia : null, unit: 'mmHg', bar: BANDS.diastolic, place: pDia }] };
     if (!hasBp && has(circ.bp_sys)) {
-      bp = estimate('Blood pressure', bp.about, [{ label: 'Systolic', value: circ.bp_sys }, { label: 'Diastolic', value: circ.bp_dia }], 'mmHg', CALC.bp, bp.missing);
+      bp = estimate('Blood pressure', bp.about, [{ label: 'Systolic', value: circ.bp_sys }, { label: 'Diastolic', value: circ.bp_dia }], 'mmHg', '', bp.missing);
     }
 
     var vitals = [
@@ -171,13 +164,13 @@ window.TwinReport = (function () {
         : banded('Heart rate', 'Number of heartbeats a minute at rest.', hr, 'bpm', BANDS.heart_rate, '60 to 100 bpm', { missing: clearer }),
       has(br) || !has(brUsual)
         ? banded('Breathing rate', 'Number of breaths a minute.', br, 'breaths/min', BANDS.breathing, '12 to 20 breaths/min',
-          { source: CALC.breathing, missing: 'No steady breathing rhythm was seen in this scan. Sit still and breathe normally for the whole scan.' })
-        : estimate('Breathing rate', 'Number of breaths a minute.', [{ value: brUsual }], 'breaths/min', CALC.breathing_usual, ''),
+          { missing: 'No steady breathing rhythm was seen in this scan. Sit still and breathe normally for the whole scan.' })
+        : estimate('Breathing rate', 'Number of breaths a minute.', [{ value: brUsual }], 'breaths/min', '', ''),
       bp,
       has(person.spo2) || !has(o2Est)
         ? banded('Oxygen level', 'How much oxygen the blood is carrying (SpO2).', has(person.spo2) ? person.spo2 : null, '%', BANDS.spo2, '95% to 100%',
-          { source: 'From a pulse oximeter', missing: 'Not measured by the scan. Add a reading from a pulse oximeter.' })
-        : estimate('Oxygen level', 'How much oxygen the blood is carrying (SpO2).', [{ value: o2Est }], '%', CALC.spo2, '')
+          { missing: 'Not measured by the scan. Add a reading from a pulse oximeter.' })
+        : estimate('Oxygen level', 'How much oxygen the blood is carrying (SpO2).', [{ value: o2Est }], '%', '', '')
     ];
 
     var gotRmssd = !!(hrv && hrv.rmssd_ms != null), gotPnn = !!(hrv && hrv.pnn50_pct != null);
@@ -185,28 +178,28 @@ window.TwinReport = (function () {
       hrv || !has(usual.sdnn_ms)
         ? banded('SDNN', 'How much the time between heartbeats varies. Reflects the balance between stress and recovery.',
           hrv ? Math.round(hrv.sdnn_ms) : null, 'ms', BANDS.sdnn, '32 to 93 ms', { missing: hrvMissing })
-        : estimate('SDNN', 'How much the time between heartbeats varies. Reflects the balance between stress and recovery.', [{ value: usual.sdnn_ms }], 'ms', CALC.variation, hrvMissing),
+        : estimate('SDNN', 'How much the time between heartbeats varies. Reflects the balance between stress and recovery.', [{ value: usual.sdnn_ms }], 'ms', '', hrvMissing),
       gotRmssd || !has(usual.rmssd_ms)
         ? banded('RMSSD', 'Change from one heartbeat to the next. Reflects how well the body recovers.',
           gotRmssd ? Math.round(hrv.rmssd_ms) : null, 'ms', BANDS.rmssd, '19 to 75 ms', { missing: hrvMissing })
-        : estimate('RMSSD', 'Change from one heartbeat to the next. Reflects how well the body recovers.', [{ value: usual.rmssd_ms }], 'ms', CALC.variation, hrvMissing),
+        : estimate('RMSSD', 'Change from one heartbeat to the next. Reflects how well the body recovers.', [{ value: usual.rmssd_ms }], 'ms', '', hrvMissing),
       weak
-        ? estimate('Heart utilisation', 'Resting heart rate as a share of the maximum heart rate.', [{ value: heart.heart_use_pct }], '%', CALC.heart_use_weak, clearer)
+        ? estimate('Heart utilisation', 'Resting heart rate as a share of the maximum heart rate.', [{ value: heart.heart_use_pct }], '%', '', clearer)
         : banded('Heart utilisation', 'Resting heart rate as a share of the maximum heart rate.',
           heart.heart_use_pct, '%', BANDS.heart_use, '33% to 55% at rest', { missing: clearer }),
       has(map) || !has(circ.map)
         ? banded('Mean arterial pressure', 'Average pressure in the arteries through one heartbeat.',
-          map, 'mmHg', BANDS.map, '70 to 100 mmHg', { source: 'From the BP reading', missing: 'Needs a blood pressure reading.' })
-        : estimate('Mean arterial pressure', 'Average pressure in the arteries through one heartbeat.', [{ value: circ.map }], 'mmHg', CALC.map, ''),
+          map, 'mmHg', BANDS.map, '70 to 100 mmHg', { missing: 'Needs a blood pressure reading.' })
+        : estimate('Mean arterial pressure', 'Average pressure in the arteries through one heartbeat.', [{ value: circ.map }], 'mmHg', '', ''),
       gotPnn || !has(usual.pnn50_pct)
         ? tile('pNN50', 'Share of neighbouring heartbeats that differ by more than 50 ms.', gotPnn ? Math.round(hrv.pnn50_pct) : null, '%', { missing: hrvMissing })
-        : estimate('pNN50', 'Share of neighbouring heartbeats that differ by more than 50 ms.', [{ value: usual.pnn50_pct }], '%', CALC.variation, hrvMissing),
-      tile('VO2 max', 'Fitness level, worked out from resting and maximum heart rate.', heart.vo2_max, 'ml/kg/min', { missing: clearer }),
-      tile('Cardiac output', 'Blood pumped by the heart in a minute, worked out from heart rate, age and body size.', circ.cardiac_output_l, 'L/min',
+        : estimate('pNN50', 'Share of neighbouring heartbeats that differ by more than 50 ms.', [{ value: usual.pnn50_pct }], '%', '', hrvMissing),
+      tile('VO2 max', 'Fitness level.', heart.vo2_max, 'ml/kg/min', { missing: clearer }),
+      tile('Cardiac output', 'Blood pumped by the heart in a minute.', circ.cardiac_output_l, 'L/min',
         { missing: hr ? 'The formula does not cover this heart rate, age and body size.' : clearer }),
-      tile('Stroke volume', 'Blood pumped with each heartbeat, worked out from heart rate, age and body size.', circ.stroke_volume_ml, 'ml',
+      tile('Stroke volume', 'Blood pumped with each heartbeat.', circ.stroke_volume_ml, 'ml',
         { missing: hr ? 'The formula does not cover this heart rate, age and body size.' : clearer }),
-      tile('Maximum heart rate', 'Highest heart rate expected for your age.', heart.max_hr, 'bpm'),
+      tile('Maximum heart rate', '', heart.max_hr, 'bpm'),
       tile('Target heart rate', 'Upper limit to aim for during exercise.', has(heart.target_hr) ? 'Up to ' + heart.target_hr : null, 'bpm'),
       tile('Heart rate reserve', 'Room between resting and maximum heart rate.', heart.hr_reserve, 'bpm', { missing: clearer })
     ];
@@ -216,26 +209,38 @@ window.TwinReport = (function () {
     var stress = [
       hrv || !has(usual.stress_index)
         ? banded('Stress index', stressAbout, hrv ? Math.round(hrv.stress_index) : null, '', BANDS.stress, '50 to 150 is normal', { badge: level, tip: level ? STRESS_TIP[level] : '', missing: hrvMissing })
-        : estimate('Stress index', stressAbout, [{ value: usual.stress_index }], '', CALC.stress, hrvMissing)
+        : estimate('Stress index', stressAbout, [{ value: usual.stress_index }], '', '', hrvMissing)
     ];
 
     var bodyRows = [
       banded('BMI', 'Weight for height.', body.bmi, 'kg/m2', BANDS.bmi, '18.5 to 24.9'),
       banded('Waist-to-height ratio', 'Waist divided by height. Shows fat carried around the middle.', body.waist_to_height, '', BANDS.waist_height, '0.40 to 0.49'),
-      banded('Body fat', 'Share of body weight that is fat, worked out from your BMI, age and sex.', body.body_fat_pct, '%', male ? BANDS.fat_male : BANDS.fat_female,
+      banded('Body fat', 'Share of body weight that is fat.', body.body_fat_pct, '%', male ? BANDS.fat_male : BANDS.fat_female,
         male ? '14% to 24% for men' : '21% to 31% for women'),
       banded('Body water', 'Water as a share of body weight.', body.body_water_pct, '%', male ? BANDS.water_male : BANDS.water_female,
         male ? '50% to 65% for men' : '45% to 60% for women'),
       tile('ABSI', 'Body shape index from waist, height and weight.', body.absi, ''),
       tile('Lean body mass', 'Body weight without fat.', body.lean_mass_kg, 'kg'),
-      tile('Total body water', 'Water in the body, worked out from your height, weight, age and sex.', body.body_water_l, 'litres'),
-      tile('Blood volume', 'Amount of blood in the body, worked out from your height, weight and sex.', body.blood_volume_ml, 'ml'),
+      tile('Total body water', 'Water in the body.', body.body_water_l, 'litres'),
+      tile('Blood volume', 'Amount of blood in the body.', body.blood_volume_ml, 'ml'),
       tile('Ideal body weight', 'Reference weight for your height.', body.ideal_weight_kg, 'kg'),
       tile('Resting energy use', 'Energy the body uses in a day at complete rest.', body.resting_energy_kcal, 'kcal/day')
     ];
 
+    // The note at the top of Key vitals: what the scan read, and what was worked out. Since version 2.7 this is
+    // the one place that says so; up to 2.6 every worked-out value also had a line under its number.
+    function vitalsNote() {
+      var out = [has(br) ? 'Heart rate and breathing rate are read by the scan.' : 'Heart rate is read by the scan.'];
+      if (!has(br) && has(brUsual)) out.push('The breathing rate is the usual value for your age, sex and heart rate this time.');
+      var bpWorked = !hasBp && has(circ.bp_sys), o2Worked = !has(person.spo2) && has(o2Est);
+      if (bpWorked && o2Worked) out.push('Blood pressure and oxygen level are worked out, not measured.');
+      else if (bpWorked) out.push('Blood pressure is worked out, not measured.');
+      else if (o2Worked) out.push('Oxygen level is worked out, not measured.');
+      return out.join(' ');
+    }
+
     var sections = [
-      { id: 'vitals', title: 'Key vitals', note: has(br) ? 'Heart rate and breathing rate are read by the scan.' : 'Heart rate is read by the scan.', rows: vitals },
+      { id: 'vitals', title: 'Key vitals', note: vitalsNote(), rows: vitals },
       { id: 'heart', title: 'Heart', note: (hrv && gotRmssd && gotPnn) || !has(usual.sdnn_ms) ? 'Variation readings come from the scan. The others are worked out from your heart rate, age and body size.'
         : hrv ? 'SDNN comes from the scan. RMSSD and pNN50 are usual values for your age, sex and heart rate this time. The others are worked out from your heart rate, age and body size.'
         : 'SDNN, RMSSD and pNN50 are usual values for your age, sex and heart rate this time. The others are worked out from your heart rate, age and body size.', rows: cardio },
@@ -295,7 +300,7 @@ window.TwinReport = (function () {
     return '<div class="tile' + (got ? '' : ' tile-missing') + '"><h3>' + esc(r.name) + '</h3>' +
       (got ? '<div class="num">' + esc(show(r.value)) + (r.unit ? ' <span class="unit">' + esc(r.unit) + '</span>' : '') + '</div>'
         : '<div class="none">Not available</div>') +
-      '<p>' + esc(got ? r.about : (r.missing || r.about)) + '</p></div>';
+      ((got ? r.about : (r.missing || r.about)) ? '<p>' + esc(got ? r.about : (r.missing || r.about)) + '</p>' : '') + '</div>';
   }
 
   /*
@@ -348,7 +353,7 @@ window.TwinReport = (function () {
   }
 
   var DISCLAIMER = 'This report is for wellness information only. It is not a medical diagnosis and does not replace advice from a doctor. ' +
-    'The readings come from a camera scan and from the details you entered. Speak to your Twin care team or a qualified doctor before making any health decision.';
+    'The readings come from a camera scan and from the details you entered. Speak to your Twin care team before making any health decision.';
 
   // ---------------------------------------------------------------- PDF (A4, millimetres)
   var jsPdfPromise = null;

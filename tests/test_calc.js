@@ -57,8 +57,9 @@ expect('man 65, heart rate 60: SDNN, RMSSD (table 20.4, 20.7)', [tv(65, 'Male', 
 // worked out by hand: man of 39 at 74 beats. SDNN at 60 between the groups 35 (37.5) and 45 (30.4) = 34.5, times
 // e to the power (-0.02263 x 14) = 0.728, gives 25.1; RMSSD 34.4 x 0.635 = 21.8; share of changes above 50 ms = 2.2%;
 // stress index = 68.0 divided by (2 x 0.811 x 0.120) = 349
-expect('man 39, heart rate 74 (by hand 25, 22, 2, 349)', tv(39, 'Male', 74), { sdnn_ms: 25, rmssd_ms: 22, pnn50_pct: 2, stress_index: 349 });
-expect('man 39, heart rate 85', tv(39, 'Male', 85), { sdnn_ms: 20, rmssd_ms: 15, pnn50_pct: 0, stress_index: 592 });
+expect('man 39, heart rate 74 (by hand 25, 22, 2.2, 349)', tv(39, 'Male', 74), { sdnn_ms: 25, rmssd_ms: 22, pnn50_pct: 2.2, stress_index: 349 });
+// pNN50 to one decimal under 10% since version 2.7 (shown as 0 at every heart rate of 80 or more before)
+expect('man 39, heart rate 85', tv(39, 'Male', 85), { sdnn_ms: 20, rmssd_ms: 15, pnn50_pct: 0.1, stress_index: 592 });
 // no value outside heart rates of 35 to 150, or without an age
 expect('heart rate 30: no value', tv(39, 'Male', 30).sdnn_ms, null);
 expect('heart rate 160: no value', tv(39, 'Male', 160).stress_index, null);

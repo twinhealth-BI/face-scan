@@ -31,7 +31,7 @@ const [, , out = '.', kind = 'phone', url = 'http://127.0.0.1:8765/index.html?no
   const scanOnly = { ok: true, grade: 'Medium', heart_rate: 84.5, hrv: null, breathing: { ok: true, rate: 21, how: 'face size and brightness' }, spo2_estimate: { ratio: 0.85, value: 96 } };
   const noDevice = Object.assign({}, person, { bp_sys: null, bp_dia: null, spo2: null, device_pulse: null, age: 39 });
   // a weak reading (version 2.6): the pulse too faint for a reading, the heart rate shown with no verdict
-  const weakScan = { ok: true, grade: 'Weak', weak: true, heart_rate: 84.8, hrv: null, breathing: { ok: false }, spo2_estimate: null };
+  const weakScan = { ok: true, grade: 'Weak', weak: true, heart_rate: 84.8, hrv: null, breathing: { ok: false }, spo2_estimate: { ratio: 0.8, value: 96 } };
   async function draw(res, p, tag) {
     await page.evaluate(([res, p]) => {
       const model = TwinReport.build(p, res);

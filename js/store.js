@@ -139,21 +139,51 @@ window.TwinStore = (function () {
     try { localStorage.setItem(KEY, JSON.stringify(list.slice(-40))); } catch (e) { try { localStorage.setItem(KEY, JSON.stringify(list.slice(-8))); } catch (e2) { /* storage full or blocked */ } }
   }
 
+  // The deliveries of a scan that is being sent are kept on the device until each one has gone, so a page
+  // closed half-way sends the rest the next time it is opened. (Up to version 2.6 the parts not yet sent when
+  // the page was closed were lost: on two real scans of 2026-12-03 the colour of every cell arrived only in part.)
+  var SENDING = KEY + '_sending';
+  function sendingNow() { try { return JSON.parse(localStorage.getItem(SENDING) || '{}'); } catch (e) { return {}; } }
+  function keepSending(mark, rest) {
+    try {
+      var all = sendingNow();
+      if (rest && rest.length) all[mark] = rest; else delete all[mark];
+      localStorage.setItem(SENDING, JSON.stringify(all));
+    } catch (e) { /* storage full or blocked: the scan is still sent, it is only not kept */ }
+  }
+
   // Send one scan. Resolves to 'sent', or 'kept' when something had to be kept on the phone for a later try.
   function send(item, onStep) {
-    return sendList(deliveries(item), onStep).then(function (left) {
+    var list = deliveries(item), mark = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 6);
+    keepSending(mark, list);
+    return sendList(list, function (done, total) {
+      keepSending(mark, list.slice(done));
+      if (onStep) onStep(done, total);
+    }).then(function (left) {
+      keepSending(mark, null);
       if (!left.length) return 'sent';
       savePending(pending().concat(left));
       return 'kept';
     });
   }
 
-  // Try again for deliveries kept from an earlier visit.
+  // Try again for deliveries kept from an earlier visit: those of a page closed while it was sending, and those
+  // that could not be sent.
   function flush() {
-    var list = pending();
-    if (!list.length || !cfg.FORM_ACTION) return Promise.resolve();
+    if (!cfg.FORM_ACTION) return Promise.resolve();
+    var half = sendingNow(), list = [];
+    Object.keys(half).forEach(function (k) { list = list.concat(half[k]); });
+    list = list.concat(pending());
+    if (!list.length) return Promise.resolve();
+    try { localStorage.removeItem(SENDING); } catch (e) { /* blocked */ }
     savePending([]);
-    return sendList(list).then(function (left) { if (left.length) savePending(left.concat(pending())); });
+    // kept while they are sent again, the same way as a new scan
+    var mark = 'again-' + Date.now();
+    keepSending(mark, list);
+    return sendList(list, function (done) { keepSending(mark, list.slice(done)); }).then(function (left) {
+      keepSending(mark, null);
+      if (left.length) savePending(left.concat(pending()));
+    });
   }
 
   return { send: send, flush: flush, deliveries: deliveries, encode: encode, packSignal: packSignal, packCells: packCells, clean: clean };

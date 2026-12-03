@@ -122,12 +122,18 @@ it does not, the usual value for the person is shown.
 
 **How they are shown.** Since version 2.5 they look like every other reading on the screen and in the
 PDF, as on the Aurae report: name, what it is, and the number. There is no "Estimate" pill or grey box
-(versions 2.0 to 2.4 had both). Two things still set them apart:
+(versions 2.0 to 2.4 had both). Since version 2.7 there is no line under each number either (2.5 and
+2.6 had one, for example "Worked out from your heart rate, age, height and weight, not measured"). Two
+things still set them apart:
 
 | On a calculated value | Why |
 |---|---|
-| One line under the number saying where it comes from, for example "Worked out from your heart rate, age, height and weight, not measured. For your own reading, use a BP monitor." | The number is not a reading of the person |
+| The note at the top of its tab says it was worked out and not measured, for example "Blood pressure and oxygen level are worked out, not measured." on Key vitals, and "SDNN, RMSSD and pNN50 are usual values for your age, sex and heart rate this time." on Heart | The number is not a reading of the person, and the page has to say so somewhere next to it |
 | No typical range, no verdict (Typical, High, Low), not counted in "readings in the typical range" | The blood pressure formula gives between 93 and 121 for everybody, and the oxygen formula 93 to 98: a verdict would tell a person with high blood pressure or low oxygen that theirs is typical |
+
+The weak heart rate (see Weak readings) is the one number that keeps a line under it. Descriptions no
+longer say what a value is worked out from either ("Fitness level." for VO2 max, in place of "Fitness
+level, worked out from resting and maximum heart rate."); the tab notes say it.
 
 For scale, the Aurae report of 2026-08-18 shows its numbers without any such line: its systolic 114 is
 exactly what the same formula gives for the same heart rate, age, height and weight, and its cardiac
@@ -334,7 +340,8 @@ least 0.3 clear of the best other rate in that range and is not at its edge.
 
 How it is shown: the number, and under it "Read from a weak pulse signal, so it may be off."
 No typical range, no verdict, not counted in "readings in the typical range". The heart utilisation
-worked out from it is shown the same way, and no oxygen level is worked out from a weak pulse. The
+worked out from it is shown the same way. The oxygen level is worked out as for any other reading
+(in version 2.6 it was left out for a weak reading, and showed "Not available"). The
 line under the summary says "Scan signal: weak. For a firmer heart rate, scan again in brighter light,
 with the phone resting on a table" (on a computer: "sitting still"). The PDF says "Scan signal: Weak",
 and so does the sheet's Signal quality column, so weak readings can be kept apart when the data is
@@ -575,15 +582,20 @@ estimate" or "usual value estimate", so they are never mixed with measured or de
 How a scan travels: the page sends it through a Google Form that members never see. The form writes
 into the Raw data tab, and the script inside the sheet (`backend/Code.gs`) checks it and adds the row
 to Scans. The form takes about 32,000 characters at a time, so one scan arrives as four or five
-deliveries: the scan record, then the colour signal in pieces. If there is no connection, the scan is
-kept in the browser and sent the next time the page is opened.
+deliveries: the scan record, then the colour signal in pieces. Since version 2.7 every delivery is kept
+in the browser until it has gone, so if the page is closed while it is still sending, or there is no
+connection, the rest is sent the next time the page is opened. (Up to 2.6 only a failed delivery was
+kept, and parts not yet sent when the page was closed were lost.) Nothing is shown when the readings
+have gone; a line is shown only when they could not be sent yet.
 
 What is saved as the colour signal: for every frame, its time, the colour of the three sets of skin,
 the colour of the background and the place of the face. With `&diag` added to the link (for example
 `?org=TEST&diag`) the colour of all 36 cells for every frame is sent as well, about 20 more
-deliveries, so a scan can be studied in full. Use it for test scans only. With `&diag` the results
-screen also shows a "Test link" box: how far the sending is, frames read and missed, time taken per
-frame, how clear the pulse was, and the closest rate found even when no reading is shown.
+deliveries, so a scan can be studied in full. Use it for test scans only. Up to version 2.6 the
+results screen of such a link also showed a "Test link" box (how far the sending was, frames read, how
+clear the pulse was, the closest rate found). Since 2.7 it is not shown: the same facts are saved with
+the scan in the sheet (the details of the scan record in Raw data), and the sending no longer needs the
+page to stay open.
 
 To join the signal of one scan again: in Raw data, take the rows whose record says `"kind":"signal"`
 with that Scan ID (and without `"what":"cells"`), order them by `part`, and join column D.

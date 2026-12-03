@@ -175,7 +175,7 @@
    *     what is usual, not how this person's heart behaved during the scan.
    *   - They are for 10-second recordings lying down. SDNN over a whole minute is usually somewhat higher.
    *   - A higher heart rate or a higher age gives a lower variation and so a higher stress index, for everyone.
-   * The page shows them only when the scan could not measure the variation itself, marked "Estimate".
+   * The page shows them only when the scan could not measure the variation itself, with no verdict.
    */
   var TYPICAL = {
     age: [18, 25, 35, 45, 55, 65, 75, 85],        // middle of the age groups 16-19, 20-29 ... 80-89
@@ -210,7 +210,10 @@
     var sdnn = forSex(TYPICAL.sdnn) * Math.exp(-0.02263 * (hr - 60)), rmssd = forSex(TYPICAL.rmssd) * Math.exp(-0.03243 * (hr - 60));
     var beats = Math.round(hr), range = 2 * bellPoint((beats - 0.375) / (beats + 0.25));      // range expected for that many values, in SDNNs
     var share = 100 * erf(25 / (sdnn * Math.SQRT2)), gap = 60 / hr;
-    return { sdnn_ms: r(sdnn, 0), rmssd_ms: r(rmssd, 0), pnn50_pct: pnn50FromRmssd(rmssd) == null ? null : r(pnn50FromRmssd(rmssd), 0),
+    // pNN50 to one decimal under 10%: at a heart rate of 80 or more it is usually under 1% (a man of 39 at 85: 0.1%),
+    // which up to version 2.6 was shown as 0 every time
+    var p50 = pnn50FromRmssd(rmssd);
+    return { sdnn_ms: r(sdnn, 0), rmssd_ms: r(rmssd, 0), pnn50_pct: p50 == null ? null : r(p50, p50 < 10 ? 1 : 0),
       stress_index: r(share / (2 * gap * sdnn * range / 1000), 0) };
   }
 

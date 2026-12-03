@@ -83,7 +83,8 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
           const now = bg > 1.7 * face && face < 100; looks++; if (now) onLooks++; if (now && !on) times++; on = now; }
         return { times, share: looks ? Math.round(100 * onLooks / looks) : 0 }; })(),
       hints: window.__hints || [], why: document.getElementById('retry').hidden ? '' : document.getElementById('retry-why').textContent + ' | ' + Array.from(document.querySelectorAll('#retry-tips li')).map(l => l.textContent).join(' / '),
-      testBox: document.getElementById('diag').hidden ? '' : document.getElementById('diag').innerText.replace(/\n+/g, ' | ') };
+      looks: { weak: !!r.weak, whole_range: r.whole_range || null, resting_range: r.resting_range || null },
+      saidAfter: document.getElementById('saved').textContent };
   });
   await page.screenshot({ path: `${shots}/${label}_3_result.png`, fullPage: true });
   const err = out.ok ? Math.abs(out.hr - parseFloat(expected)) : NaN;
@@ -105,7 +106,7 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
   console.log('  the rule of version 2.2 on the same scan: single frames over 0.2 in', out.oldRule.framesOver + '% of frames; its message would have switched', out.oldRule.switches, 'times');
   if (out.oldLight) console.log('  the light message of version 2.2 on the same scan: would have come on', out.oldLight.times, 'times, and been on for', out.oldLight.share + '% of the minute | light messages shown now:', out.hints.filter(h => /shade|Too dark|Too bright/.test(h[1]) && h[0] > 7).length);
   if (out.why) console.log('  no reading, the page says:', out.why);
-  if (out.testBox) console.log('  test box:', out.testBox);
+  console.log('  second look (weak readings):', JSON.stringify(out.looks), '| line under the result after sending: "' + out.saidAfter + '"');
   if (logs.length) console.log('  page messages:', JSON.stringify(logs.slice(0, 8)));
   await browser.close();
 })();

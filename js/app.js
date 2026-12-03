@@ -394,48 +394,11 @@
       $('retry-tips').innerHTML = why[1].map(function (t) { return '<li>' + t + '</li>'; }).join('');
     }
     $('saved').textContent = '';
-    state.diagSending = ''; showDiag('');
   }
 
-  // Test link (?diag in the link): a few facts about the scan under the result, and how far the sending of
-  // the full scan is, so the person testing knows when the page can be closed. Members never see this.
-  function showDiag(sending) {
-    var box = $('diag');
-    if (!state.diag || !box) return;
-    if (sending) state.diagSending = sending;
-    var res = state.res || {}, q = res.quality || {}, meta = (state.scan && state.scan.meta) || {};
-    var two = function (v) { return v == null ? 'not known' : String(Math.round(v * 100) / 100); };
-    var usualBreathing = state.model && state.model.flat && state.model.flat.est ? state.model.flat.est.breathing : null;
-    var rows = [
-      ['Full scan', state.noSave ? 'Not sent (saving is switched off)' : (state.diagSending || 'Getting ready to send')],
-      ['Frames read', meta.frames != null ? meta.frames + (meta.frames_missed_by_page ? ', ' + meta.frames_missed_by_page + ' missed' : ', none missed') : 'none'],
-      ['Time for one frame', meta.read_ms != null ? meta.read_ms + ' ms to read the picture, ' + meta.track_ms + ' ms to follow the face' : 'not known'],
-      ['Pulse clearness', res.weak
-        ? two(res.whole_range && res.whole_range.margin) + ' over the whole range (1.3 or more is needed); ' + two(q.margin) + ' within the resting range, 45 to 115 bpm (0.3 or more gives a weak reading)'
-        : two(q.margin) + ' (1.3 or more is needed)' + (res.resting_range ? '; ' + two(res.resting_range.margin) + ' within the resting range, 45 to 115 bpm (0.3 or more gives a weak reading)' : '')],
-      ['Agreement', res.weak && res.whole_range
-        ? (res.whole_range.readings_agree || 0) + ' of 3 ways of reading, ' + (res.whole_range.areas_agree || 0) + ' of 3 sets of skin, over the whole range'
-        : (q.readings_agree != null ? q.readings_agree : 0) + ' of 3 ways of reading, ' + (q.areas_agree != null ? q.areas_agree : 0) + ' of 3 sets of skin'],
-      ['Closest rate found', res.ok ? Math.round(res.heart_rate) + ' bpm, shown as the heart rate' + (res.weak ? ' (weak reading)' : '')
-        : (res.hr_unconfirmed != null ? Math.round(res.hr_unconfirmed) + ' bpm, not sure enough to show' : 'none') +
-          (res.resting_range && res.resting_range.closest != null ? '; within the resting range ' + Math.round(res.resting_range.closest) + ' bpm, not clear enough for a weak reading either' : '')],
-      ['Breathing', (!res.breathing ? 'not worked out (needs a heart rate first)'
-        : res.breathing.ok ? Math.round(res.breathing.rate) + ' a minute, from ' + res.breathing.how
-        : res.breathing.not_given === 'two rates' ? 'not counted: two different rhythms were found and neither was clearly the stronger'
-        : res.breathing.not_given === 'rhythm at half the rate' ? 'not counted: a rhythm at half the rate was nearly as clear (slow breathing, or drift)'
-        : res.breathing.unconfirmed != null ? 'not counted: the clearest sign (' + res.breathing.unconfirmed_from + ', ' + Math.round(res.breathing.unconfirmed) + ' a minute) does not stand clear enough of the drift'
-        : 'not counted: no steady rhythm seen') +
-        (res.ok && res.breathing && !res.breathing.ok && usualBreathing != null ? '. Shown in its place: the usual value for the age, sex and heart rate, ' + usualBreathing + ' a minute, with no verdict' : '')],
-      ['Beat timing', !res.ok ? 'not worked out (needs a heart rate first)'
-        : res.hrv ? 'close enough: SDNN' + (res.hrv.rmssd_ms != null ? ', RMSSD and pNN50' : '') + ' and the stress index are measured'
-        : (q.beat_timing_error_ms != null ? 'each beat timed to ' + (q.beat_timing_error_ms > 150 ? 'more than 150' : 'about ' + Math.round(q.beat_timing_error_ms)) + ' ms' : 'beats could not be timed') + '; measuring the variation needs about 20 ms, so usual values are shown as estimates'],
-      ['Camera held still', !meta.camera_hold ? 'not asked for' : meta.camera_hold.kept ? 'yes: ' + meta.camera_hold.asked : 'no' + (meta.camera_hold.note ? ' (' + meta.camera_hold.note + ')' : '')],
-      ['Face kept its place', (meta.started_again ? 'the minute was started again ' + (meta.started_again === 1 ? 'once' : meta.started_again + ' times') + ' because the face shifted; ' : '') +
-        (meta.farthest ? 'in the minute that was kept it went ' + Math.round(meta.farthest.from_place * 100) + '% of its width from its place at most, ' + Math.round(meta.farthest.from_start * 100) + '% from where it started (a shift of more than 10% starts the minute again, at most twice)' : 'not known')]
-    ];
-    box.hidden = false;
-    box.innerHTML = '<h2>Test link</h2><dl>' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>'; }).join('') + '</dl>';
-  }
+  // Up to version 2.6 the test link (?diag) showed a box of facts about the scan under the result, and how far
+  // the sending was. Since 2.7 nothing is shown: those facts are saved with the scan in the sheet, and the parts
+  // not yet sent when the page is closed are kept on the device and sent the next time it is opened (store.js).
 
   $('b-retry').addEventListener('click', function () { show('s-ready'); openCamera(); });
   $('b-again').addEventListener('click', function () { show('s-ready'); openCamera(); });
@@ -578,13 +541,11 @@
     state.lastItem = item; state.lastValues = v;
     if (!cfg.FORM_ACTION || state.noSave) { state.saveStatus = 'not_sent'; return; }
     var id = state.scanId;
-    Store.send(item, function (done, total) {
-      if (state.scanId === id) showDiag('Sending, ' + done + ' of ' + total + ' parts. Keep this page open');
-    }).then(function (how) {
+    Store.send(item).then(function (how) {
       if (state.scanId !== id) return;                // a newer scan is on the screen
       state.saveStatus = how;
-      $('saved').textContent = how === 'sent' ? 'Your readings have been sent to Twin.' : 'No connection. Your readings will be sent the next time you open this page.';
-      showDiag(how === 'sent' ? 'Sent. The page can be closed' : 'No connection. Kept on this device and sent the next time the page is opened');
+      // nothing is said when the readings went (since version 2.7); only when they could not be sent yet
+      $('saved').textContent = how === 'sent' ? '' : 'No connection. Your readings will be sent the next time you open this page.';
     });
   }
 

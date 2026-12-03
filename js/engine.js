@@ -38,7 +38,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var VERSION = 'twin-pulse-2.3';
+  var VERSION = 'twin-pulse-2.4';
   var FS = 30;                     // samples a second after resampling
   var HR_MIN = 42, HR_MAX = 190;   // heart rates searched, beats a minute
   // 20 s: twice as long as in version 1. A weak pulse stands twice as far above the noise in a window
@@ -991,9 +991,8 @@
     res.breathing = breathingRate({ lum: lum, valid: valid, beats: beats, hrv: hrv, gy: gy, gs: gs, fromCells: !!(scan.cells && scan.cells.data) });
     if (opts.hide_breathing && res.breathing) { res.breathing.candidate = res.breathing.ok ? res.breathing.rate : null; res.breathing.ok = false; res.breathing.held_back = true; }
 
-    // ---- oxygen level, estimate only (see oxygenEstimate). Not with a weak reading: the formula works on the
-    // size of the pulse in red against blue, and a pulse that faint gives no usable size.
-    res.spo2_estimate = res.weak ? null : oxygenEstimate(all, valid, hrLo, hrHi);
+    // ---- oxygen level, estimate only (see oxygenEstimate)
+    res.spo2_estimate = oxygenEstimate(all, valid, hrLo, hrHi);
     return res;
   }
 

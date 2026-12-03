@@ -246,11 +246,6 @@ input:focus-visible { border-color: var(--magenta); box-shadow: 0 0 0 3px rgba(1
 .saved { text-align: center; font-size: 13px; color: var(--muted); margin: 10px 0 0; min-height: 20px; }
 
 /* test link (?diag): facts about the scan, under the result */
-.diag { margin: 18px 0 0; padding: 12px 14px; border: 1.5px dashed var(--line); border-radius: var(--r); font-size: 12.5px; line-height: 1.4; color: var(--muted); }
-.diag h2 { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--navy); }
-.diag dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin: 0; }
-.diag dt { font-weight: 600; color: var(--ink); }
-.diag dd { margin: 0; overflow-wrap: anywhere; }
 
 .foot { margin-top: 26px; text-align: center; font-size: 12px; color: var(--muted); }
 .foot p { margin: 0; }
