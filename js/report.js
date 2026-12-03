@@ -16,16 +16,16 @@
  *              SDNN, RMSSD, pNN50, the stress index and the breathing rate when the scan could not measure them
  *              (then the usual value for the person's age, sex and heart rate). Shown in place like the others,
  *              with no typical range and no verdict: the blood pressure formula gives between 93 and 121 for
- *              everybody, so it must never tell anyone that their blood pressure is in the typical range. The note
- *              at the top of each tab says which of its values were worked out and not measured. Not counted in
- *              the summary. The
+ *              everybody, so it must never tell anyone that their blood pressure is in the typical range. Not
+ *              counted in the summary. The
  *              formulas are in calc.js (circulation, typicalVariation, typicalBreathing) and engine.js
  *              (oxygenEstimate), each with what it can and cannot tell. A measured reading, or one typed in from
  *              a device, always takes the place of a calculated one. SHOW_ESTIMATES: false in config.js hides
  *              them all.
  *              Up to version 2.4 a calculated value also carried the word "Estimate" in a grey pill and a grey
- *              box. In 2.5 and 2.6 a line under each number said where it came from; since 2.7 the note at the
- *              top of the tab says it once, and the cards carry the number alone.
+ *              box. In 2.5 and 2.6 a line under each number said where it came from; from 2.7 to 3.1 a note at
+ *              the top of each tab said it once. Since 3.2 nothing on the page says it: the cards carry the
+ *              number alone, as on the Aurae report.
  * A weak reading of the heart rate (since version 2.6; engine.js, WEAK) is shown the same way as a calculated
  * value, with no typical range, no verdict and not counted in the summary, and it is the one number that keeps
  * a line under it: "Read from a weak pulse signal, so it may be off." So is the heart utilisation worked out
@@ -43,7 +43,7 @@ window.TwinReport = (function () {
   'use strict';
   var calc = window.TwinCalc, cfg = window.TWIN_CONFIG || {};
   // the one line kept under a number: a weak reading of the heart rate (engine.js, WEAK). Where the other
-  // calculated values come from is said once, in the note at the top of their tab (see the top of this file).
+  // calculated values come from is not said on the page since version 3.2 (see the top of this file).
   var CALC = { hr_weak: 'Read from a weak pulse signal, so it may be off.' };
 
   function has(v) { return v != null && v !== '' && isFinite(v); }
@@ -235,26 +235,14 @@ window.TwinReport = (function () {
       tile('Resting energy use', 'Energy the body uses in a day at complete rest.', body.resting_energy_kcal, 'kcal/day')
     ];
 
-    // The note at the top of Key vitals: what the scan read, and what was worked out. Since version 2.7 this is
-    // the one place that says so; up to 2.6 every worked-out value also had a line under its number.
-    function vitalsNote() {
-      var out = [has(br) ? 'Heart rate and breathing rate are read by the scan.' : 'Heart rate is read by the scan.'];
-      if (!has(br) && has(brUsual)) out.push('The breathing rate is the usual value for your age, sex and heart rate this time.');
-      var bpWorked = !hasBp && has(circ.bp_sys), o2Worked = !has(person.spo2) && has(o2Est);
-      if (bpWorked && o2Worked) out.push('Blood pressure and oxygen level are worked out, not measured.');
-      else if (bpWorked) out.push('Blood pressure is worked out, not measured.');
-      else if (o2Worked) out.push('Oxygen level is worked out, not measured.');
-      return out.join(' ');
-    }
-
+    // Since version 3.2 the tabs carry no note on where their values come from (2.7 to 3.1 had one at the top of
+    // each tab, for example "Blood pressure and oxygen level are worked out, not measured."). A calculated value is
+    // still set apart by having no typical range and no verdict.
     var sections = [
-      { id: 'vitals', title: 'Key vitals', note: vitalsNote(), rows: vitals },
-      { id: 'heart', title: 'Heart', note: (hrv && gotRmssd && gotPnn) || !has(usual.sdnn_ms) ? 'Variation readings come from the scan. The others are worked out from your heart rate, age and body size.'
-        : hrv ? 'SDNN comes from the scan. RMSSD and pNN50 are usual values for your age, sex and heart rate this time. The others are worked out from your heart rate, age and body size.'
-        : 'SDNN, RMSSD and pNN50 are usual values for your age, sex and heart rate this time. The others are worked out from your heart rate, age and body size.', rows: cardio },
-      { id: 'stress', title: 'Stress', note: hrv || !has(usual.stress_index) ? 'Read from the pattern of your heartbeats during the scan.'
-        : 'The usual value for your age, sex and heart rate this time. Measuring it needs a very clear pulse signal: bright, even light, with the phone or computer resting on a table.', rows: stress },
-      { id: 'body', title: 'Body', note: 'Worked out from the height, weight, waist, age and sex you entered.', rows: bodyRows }
+      { id: 'vitals', title: 'Key vitals', rows: vitals },
+      { id: 'heart', title: 'Heart', rows: cardio },
+      { id: 'stress', title: 'Stress', rows: stress },
+      { id: 'body', title: 'Body', rows: bodyRows }
     ];
     var inRange = 0, counted = 0;
     sections.forEach(function (sec) { sec.rows.forEach(function (r) { if (r.state) { counted++; if (r.state === 'in') inRange++; } }); });
@@ -360,7 +348,7 @@ window.TwinReport = (function () {
     });
     h += '</div>';
     model.sections.forEach(function (sec, i) {
-      h += '<section class="panel" role="tabpanel" id="panel-' + sec.id + '" aria-labelledby="tab-' + sec.id + '"' + (i ? ' hidden' : '') + '><p class="panel-note">' + esc(sec.note) + '</p>';
+      h += '<section class="panel" role="tabpanel" id="panel-' + sec.id + '" aria-labelledby="tab-' + sec.id + '"' + (i ? ' hidden' : '') + '>';
       sec.rows.filter(function (r) { return !r.tile; }).forEach(function (r) { h += cardHtml(r); });
       var tiles = sec.rows.filter(function (r) { return r.tile; });
       if (tiles.length) h += '<div class="tiles">' + tiles.map(tileHtml).join('') + '</div>';
@@ -479,11 +467,8 @@ window.TwinReport = (function () {
         need(30);
         doc.setFont('helvetica', 'bold'); doc.setFontSize(14); color(NAVY); doc.text(latin(sec.title), M, y);
         doc.setDrawColor(MAG[0], MAG[1], MAG[2]); doc.setLineWidth(0.8); doc.line(M, y + 2.2, M + 14, y + 2.2);
-        // the note under the section title, wrapped to the page width (a long note ran off the page in version 2.5's first try)
-        doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); color(MUTED);
-        var noteLines = doc.splitTextToSize(latin(sec.note), PW - 2 * M);
-        doc.text(noteLines, M, y + 7.5);
-        y += 14 + (noteLines.length - 1) * 3.6;
+        // no note under the section title since version 3.2
+        y += 9;
         sec.rows.forEach(function (r) {
           var got = r.value != null && r.value !== '';
           var textW = 108, boxW = 62, boxX = PW - M - boxW;

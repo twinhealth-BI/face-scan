@@ -191,7 +191,6 @@ input:focus-visible { border-color: var(--magenta); box-shadow: 0 0 0 3px rgba(1
 .tab { flex: 1 0 auto; height: 42px; padding: 0 14px; border-radius: 99px; border: 1.5px solid var(--line); background: var(--paper); font: inherit; font-size: 15px; font-weight: 500; color: var(--navy); cursor: pointer; }
 .tab.is-on { background: var(--navy); border-color: var(--navy); color: #fff; font-weight: 600; box-shadow: 0 4px 12px rgba(45, 64, 121, .22); }
 .tab:focus-visible { outline: 3px solid rgba(173, 37, 118, .45); outline-offset: 2px; }
-.panel-note { margin: 2px 2px 12px; font-size: 13px; color: var(--muted); }
 
 /* one card per reading, with its range bar */
 .card { background: var(--paper); border-radius: 18px; padding: 16px 16px 14px; margin-bottom: 12px; box-shadow: 0 4px 16px rgba(45, 64, 121, .07); }
@@ -225,7 +224,7 @@ input:focus-visible { border-color: var(--magenta); box-shadow: 0 0 0 3px rgba(1
 .none { margin-top: 12px; font-size: 16px; font-weight: 600; color: var(--muted); }
 .need { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
 .card-missing { background: rgba(255, 255, 255, .6); box-shadow: none; border: 1.5px dashed var(--line); }
-/* an estimate: worked out, not measured. A grey word in place of a verdict, no range bar, and the note says what it is */
+/* an estimate: worked out, not measured. The number alone: no range bar and no verdict */
 .reading.is-est .num { color: var(--ink); }
 .reading.is-est + .reading.is-est { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
 /* a calculated value: one plain line under the number saying where it comes from (no box, no label) */

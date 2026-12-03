@@ -98,19 +98,19 @@ without a shift (see Made-up scans with a weak pulse).
 | Reading | Where it comes from |
 |---|---|
 | Heart rate | Measured by the scan (colour of the skin of the forehead, cheeks and chin). When the pulse is faint, a weak reading: the number with a line saying it may be off, no typical range and no verdict (see Weak readings) |
-| Breathing rate | Read by the scan from the small movement of the face with each breath, and counted; shown as a reading with its typical range. When the scan cannot count the breaths: the usual value for the person's age, sex and heart rate, shown with a line saying so (see Estimates by formula) |
-| SDNN, stress index | Measured by the scan when single heartbeats can be timed closely enough. Otherwise the usual value for the person's age, sex and heart rate, shown with a line saying so (see Estimates by formula) |
+| Breathing rate | Read by the scan from the small movement of the face with each breath, and counted; shown as a reading with its typical range. When the scan cannot count the breaths: the usual value for the person's age, sex and heart rate, shown with no typical range and no verdict (see Estimates by formula) |
+| SDNN, stress index | Measured by the scan when single heartbeats can be timed closely enough. Otherwise the usual value for the person's age, sex and heart rate, shown with no typical range and no verdict (see Estimates by formula) |
 | RMSSD, pNN50 | The same; measured only on a very clean signal |
 | Max, target and reserve heart rate, heart utilisation, VO2 max | Worked out from heart rate and age |
 | BMI, waist-to-height, ABSI, body fat, lean mass, body water, blood volume, ideal weight, resting energy | Worked out from the details typed in |
-| Blood pressure, oxygen level, mean arterial pressure | Worked out by formula; the note at the top of Key vitals says they are not measured. The scan does not measure them (see Estimates by formula) |
+| Blood pressure, oxygen level, mean arterial pressure | Worked out by formula, shown with no typical range and no verdict. The scan does not measure them (see Estimates by formula) |
 | Cardiac output, stroke volume | Worked out by formula from heart rate, age, height and weight (see Estimates by formula) |
 | Twin Composite Health Score | Worked out from heart rate, breathing rate, stress index, oxygen level and VO2 max (see Twin Composite Health Score) |
 
 Three kinds of reading are kept apart on the screen and in the PDF: measured (with a typical range and
 a verdict), worked out from the details typed in (small tiles), and calculated (see Estimates by
-formula: the number, one line under it saying where it comes from, no typical range, no verdict, not
-counted in "readings in the typical range"). A reading with nothing behind it is shown as "Not
+formula: the number alone, no typical range, no verdict, not counted in "readings in the typical
+range"). A reading with nothing behind it is shown as "Not
 available" with what is needed to get it.
 Every formula is written out in words in `js/calc.js`, and the ranges behind the bars in `js/report.js`.
 
@@ -179,17 +179,17 @@ it does not, the usual value for the person is shown.
 **How they are shown.** Since version 2.5 they look like every other reading on the screen and in the
 PDF, as on the Aurae report: name, what it is, and the number. There is no "Estimate" pill or grey box
 (versions 2.0 to 2.4 had both). Since version 2.7 there is no line under each number either (2.5 and
-2.6 had one, for example "Worked out from your heart rate, age, height and weight, not measured"). Two
-things still set them apart:
+2.6 had one, for example "Worked out from your heart rate, age, height and weight, not measured"), and
+since version 3.2 no note at the top of the tabs (2.7 to 3.1 had one, for example "Blood pressure and
+oxygen level are worked out, not measured." on Key vitals). One thing still sets them apart:
 
 | On a calculated value | Why |
 |---|---|
-| The note at the top of its tab says it was worked out and not measured, for example "Blood pressure and oxygen level are worked out, not measured." on Key vitals, and "SDNN, RMSSD and pNN50 are usual values for your age, sex and heart rate this time." on Heart | The number is not a reading of the person, and the page has to say so somewhere next to it |
 | No typical range, no verdict (Typical, High, Low), not counted in "readings in the typical range" | The blood pressure formula gives between 93 and 121 for everybody, and the oxygen formula 93 to 98: a verdict would tell a person with high blood pressure or low oxygen that theirs is typical |
 
-The weak heart rate (see Weak readings) is the one number that keeps a line under it. Descriptions no
-longer say what a value is worked out from either ("Fitness level." for VO2 max, in place of "Fitness
-level, worked out from resting and maximum heart rate."); the tab notes say it.
+The weak heart rate (see Weak readings) is the one number that keeps a line under it. Descriptions do
+not say what a value is worked out from either ("Fitness level." for VO2 max, in place of "Fitness
+level, worked out from resting and maximum heart rate.").
 
 For scale, the Aurae report of 2026-08-18 shows its numbers without any such line: its systolic 114 is
 exactly what the same formula gives for the same heart rate, age, height and weight, and its cardiac
