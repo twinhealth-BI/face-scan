@@ -23,6 +23,9 @@
  *              them all.
  *              Up to version 2.4 a calculated value also carried the word "Estimate" in a grey pill and a grey
  *              box. Since 2.5 the line under the number says where it comes from, and there is no label.
+ * A weak reading of the heart rate (since version 2.6; engine.js, WEAK) is shown the same way as a calculated
+ * value: the number and a line saying it may be off, no typical range, no verdict, not counted in the
+ * summary. So is the heart utilisation worked out from it. No oxygen level is worked out from a weak pulse.
  * A value that is neither measured nor calculated says what is needed to get it.
  */
 window.TwinReport = (function () {
@@ -36,7 +39,10 @@ window.TwinReport = (function () {
     breathing: 'Counted from the small movement of your face with each breath.',
     breathing_usual: 'The usual value for your age, sex and heart rate. Your breaths could not be counted in this scan.',
     variation: 'The usual value for your age, sex and heart rate, not measured in this scan.',
-    stress: 'Worked out from the usual heartbeat variation for your age, sex and heart rate, not measured in this scan.'
+    stress: 'Worked out from the usual heartbeat variation for your age, sex and heart rate, not measured in this scan.',
+    // a weak reading of the scan (engine.js, WEAK): the number with this line, no typical range and no verdict
+    hr_weak: 'Read from a weak pulse signal, so it may be off.',
+    heart_use_weak: 'Worked out from the heart rate above.'
   };
 
   function has(v) { return v != null && v !== '' && isFinite(v); }
@@ -108,6 +114,8 @@ window.TwinReport = (function () {
   function build(person, res) {
     var male = person.sex === 'Male';
     var hr = res && res.ok ? Math.round(res.heart_rate) : null;
+    // a weak reading (since version 2.6): shown like a calculated value, with no typical range and no verdict
+    var weak = !!(res && res.ok && res.weak);
     var body = calc.body(person), heart = calc.heart(person, hr);
     var hrv = res && res.ok && res.hrv ? res.hrv : null;
     var map = calc.meanArterialPressure(person.bp_sys, person.bp_dia);
@@ -158,7 +166,9 @@ window.TwinReport = (function () {
     }
 
     var vitals = [
-      banded('Heart rate', 'Number of heartbeats a minute at rest.', hr, 'bpm', BANDS.heart_rate, '60 to 100 bpm', { missing: clearer }),
+      weak
+        ? estimate('Heart rate', 'Number of heartbeats a minute at rest.', [{ value: hr }], 'bpm', CALC.hr_weak, clearer)
+        : banded('Heart rate', 'Number of heartbeats a minute at rest.', hr, 'bpm', BANDS.heart_rate, '60 to 100 bpm', { missing: clearer }),
       has(br) || !has(brUsual)
         ? banded('Breathing rate', 'Number of breaths a minute.', br, 'breaths/min', BANDS.breathing, '12 to 20 breaths/min',
           { source: CALC.breathing, missing: 'No steady breathing rhythm was seen in this scan. Sit still and breathe normally for the whole scan.' })
@@ -180,8 +190,10 @@ window.TwinReport = (function () {
         ? banded('RMSSD', 'Change from one heartbeat to the next. Reflects how well the body recovers.',
           gotRmssd ? Math.round(hrv.rmssd_ms) : null, 'ms', BANDS.rmssd, '19 to 75 ms', { missing: hrvMissing })
         : estimate('RMSSD', 'Change from one heartbeat to the next. Reflects how well the body recovers.', [{ value: usual.rmssd_ms }], 'ms', CALC.variation, hrvMissing),
-      banded('Heart utilisation', 'Resting heart rate as a share of the maximum heart rate.',
-        heart.heart_use_pct, '%', BANDS.heart_use, '33% to 55% at rest', { missing: clearer }),
+      weak
+        ? estimate('Heart utilisation', 'Resting heart rate as a share of the maximum heart rate.', [{ value: heart.heart_use_pct }], '%', CALC.heart_use_weak, clearer)
+        : banded('Heart utilisation', 'Resting heart rate as a share of the maximum heart rate.',
+          heart.heart_use_pct, '%', BANDS.heart_use, '33% to 55% at rest', { missing: clearer }),
       has(map) || !has(circ.map)
         ? banded('Mean arterial pressure', 'Average pressure in the arteries through one heartbeat.',
           map, 'mmHg', BANDS.map, '70 to 100 mmHg', { source: 'From the BP reading', missing: 'Needs a blood pressure reading.' })

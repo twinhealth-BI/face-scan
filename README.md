@@ -95,7 +95,7 @@ without a shift (see Made-up scans with a weak pulse).
 
 | Reading | Where it comes from |
 |---|---|
-| Heart rate | Measured by the scan (colour of the skin of the forehead, cheeks and chin) |
+| Heart rate | Measured by the scan (colour of the skin of the forehead, cheeks and chin). When the pulse is faint, a weak reading: the number with a line saying it may be off, no typical range and no verdict (see Weak readings) |
 | Breathing rate | Read by the scan from the small movement of the face with each breath, and counted; shown as a reading with its typical range. When the scan cannot count the breaths: the usual value for the person's age, sex and heart rate, shown with a line saying so (see Estimates by formula) |
 | SDNN, stress index | Measured by the scan when single heartbeats can be timed closely enough. Otherwise the usual value for the person's age, sex and heart rate, shown with a line saying so (see Estimates by formula) |
 | RMSSD, pNN50 | The same; measured only on a very clean signal |
@@ -312,12 +312,65 @@ A heartbeat changes the colour of facial skin by a few hundredths of one percent
 4. reads the pulse three ways on each set, follows the heart rate through the scan in 20-second
    windows, and shows a reading only when two of the three ways and two of the three sets agree and
    the rate stands clear of every other candidate. A rate at the very edge of the range searched (42
-   to 190 beats a minute) is not shown: the rhythm may lie outside the range. Otherwise the person is
-   asked to scan again.
+   to 190 beats a minute) is not shown: the rhythm may lie outside the range;
+5. if that gives no reading and the person was sitting or standing at rest, looks once more within the
+   resting range, 45 to 115, and gives a weak reading if a rate stands at least 0.3 clear there (see
+   Weak readings). Otherwise the person is asked to scan again.
 
 Changes of room light and camera exposure move the colour of the background as well as the skin, so
 the part of the skin colour that moves with the background is taken out first. That only works well
 when background and skin are read from the same frame.
+
+## Weak readings
+
+Since version 2.6 (engine 2.3). Real phone and laptop scans in ordinary room light give a pulse of
+about 0.05% of the skin level, and at that size the rule above gives a reading in fewer than 1 scan in
+10. Of the 16 real scans of 2026-12-02 and 2026-12-03, 4 gave a reading.
+
+When the rule gives no reading and the person was sitting or standing (not after exercise or a walk,
+when the heart rate may be above the resting range), the scan is looked at once more with the search
+kept to 45 to 115 beats a minute. The rate found there is given as a weak reading if it stands at
+least 0.3 clear of the best other rate in that range and is not at its edge.
+
+How it is shown: the number, and under it "Read from a weak pulse signal, so it may be off."
+No typical range, no verdict, not counted in "readings in the typical range". The heart utilisation
+worked out from it is shown the same way, and no oxygen level is worked out from a weak pulse. The
+line under the summary says "Scan signal: weak. For a firmer heart rate, scan again in brighter light,
+with the phone resting on a table" (on a computer: "sitting still"). The PDF says "Scan signal: Weak",
+and so does the sheet's Signal quality column, so weak readings can be kept apart when the data is
+used.
+
+What it gives (made-up scans with the noise of real cameras, `tests/signal_bench.js`, 2026-12-03; 200
+scans at each size, 1,000 with no pulse; heart rates spread evenly from 48 to 118):
+
+| Pulse size, % of skin level | A reading, before | A reading, with weak readings | Weak readings within 5 bpm | Within 10 bpm |
+|---|---|---|---|---|
+| 0.03 | none | 45 in 100 | 43 of 89 | 53 of 89 |
+| 0.04 | 2 in 100 | 55 in 100 | 77 of 107 | 84 of 107 |
+| 0.05 | 10 in 100 | 75 in 100 | 112 of 131 | 117 of 131 |
+| 0.06 | 21 in 100 | 88 in 100 | 122 of 134 | 127 of 134 |
+| 0.08 | 69 in 100 | 98 in 100 | 57 of 58 | 57 of 58 |
+
+With no pulse at all, 371 of 1,000 scans get a weak reading (between 47 and 113). That is the price:
+with a pulse this faint a weak reading cannot always be told apart from noise, which is why it is
+marked as weak and given no verdict. Readings at High and Medium are as before: none with no pulse,
+and none more than 3 bpm off on these scans. A higher limit gives fewer weak readings and fewer that are off:
+at 0.4, 65 in 100 scans with a 0.05% pulse get a reading, 89 in 100 of the weak ones within 5 bpm, and
+24 in 100 with no pulse; at 0.6, 50 in 100, 91 in 100 within 5 bpm, and 8 in 100 with no pulse. The
+limit is `WEAK.CLEAR` in `js/engine.js`; `WEAK_READINGS: false` in `js/config.js` switches weak readings
+off.
+
+On the test videos, run through the whole page (`tests/e2e.js`): the 0.06% laptop video that came
+out just under the line before (closest rate 72) got a weak reading of 72.1, against a true 72.2. Of
+the three videos with no pulse at all, the laptop one got none (clearness 0.18 within the resting
+range), the steady phone one a weak reading of 69 (0.31) and the shaky phone one 85 (0.51, from the
+movement of the phone). This is the same price as above, seen on a full scan.
+
+On the 15 real scans saved in full (one of the 16 was not), weak readings would have been given on 5
+of the 11 that gave none: 84.8, 95.4, 90.7, 84.1 and 72.2. The readings that were given on the same
+devices those two days were 73.9, 84.5, 84.9 and 89.9, and a pulse oximeter showed 87 to 88 a few
+minutes after the 89.9 scan. The other 6 stayed at no reading (clearness under 0.2 within the resting
+range).
 
 ## Accuracy on test scans
 
@@ -394,6 +447,15 @@ of breathing stood clear of its drift (1.5 to 1.9 times, where 5 or more is need
 rate was left blank. Since version 2.4 the usual value for the person is shown in that case (see
 Estimates by formula).
 
+**Real scans with versions 2.4 and 2.5** (2026-12-02 late evening and 2026-12-03 morning, the same
+Android phone). At night one scan gave no reading (clearness 0.17) and the next, two minutes later,
+gave 89.9 (clearness 1.54); a pulse oximeter showed 87 to 88 a few minutes after. In the morning three
+scans gave no reading (clearness 0.13, 0.12 and 0.32). On all three the camera was at its longest
+exposure (60 ms) and gave 16 to 22 frames a second, which is what a phone camera does in dim light. The
+scans did not differ in movement, face size or face brightness from those that gave a reading: the
+pulse is simply at the edge of what one minute can show. That led to the weak readings of version 2.6
+(see Weak readings).
+
 **Would a longer scan read a faint pulse?** Tried, and not taken up. With a longer scan the limit on
 clearness can be lower, because scans with no pulse spread less. A lower limit also lets through more
 heart rates that are off.
@@ -445,7 +507,8 @@ file). Run through the whole page in a browser (`tests/e2e.js`), the two 0.08% v
 got a reading under the rule of version 2.1: a heart rate of 190, the top of the range searched, from
 a rhythm that lay just outside the range. Since version 2.2 a rate at the edge of the range is not
 shown, and none of the 3,500 gets a reading. None of three test videos with no pulse did (laptop,
-steady phone, shaky phone). With movement three times as strong as on the test videos, 5 of 1,000
+steady phone, shaky phone). This is the rule for High and Medium; weak readings, since version 2.6, do
+get through on scans with no pulse (see Weak readings). With movement three times as strong as on the test videos, 5 of 1,000
 scans with no pulse did get a reading. Steady, rhythmic movement is the weak spot that is left. Taking
 the measured movement of the face out of the colour signal was tried on real scans and did not help
 (see Real scans with version 2.2).
@@ -552,6 +615,10 @@ with that Scan ID (and without `"what":"cells"`), order them by `part`, and join
   key from `saveToSheet` in `js/app.js`.
 - Range bars: `BANDS` in `js/report.js`.
 - Calculated values on or off: `SHOW_ESTIMATES` in `js/config.js`.
+- Weak readings on or off: `WEAK_READINGS` in `js/config.js`; the limit for one (0.3) is `WEAK.CLEAR` in
+  `js/engine.js` (see Weak readings for what a higher limit does). The text of the Signal quality
+  column in the sheet's Column guide tab names Weak only after `backend/Code.gs` is pasted into the
+  script editor again and `setup` is run; the Scans tab takes Weak as it is without that.
 - Holding the camera's exposure and white balance during the scan: `HOLD_CAMERA` in `js/config.js`
   (`'off'` = never, `'test'` = only with `&diag`, `'on'` = for everyone). It is off. Before it is
   switched on it has to be tried on real phones with the exposure time and colour temperature of the

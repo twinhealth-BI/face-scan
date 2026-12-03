@@ -310,7 +310,9 @@
     state.attempt++;
     setTimeout(function () {
       var res;
-      try { res = window.TwinPulse.analyze(scan); } catch (e) { res = { ok: false, reason: 'error', grade: 'Low' }; }
+      // a weak reading only for a person at rest: after exercise or a walk the heart rate may be above the resting range
+      var atRest = !state.person || state.person.posture === 'Sitting' || state.person.posture === 'Standing';
+      try { res = window.TwinPulse.analyze(scan, { weak: cfg.WEAK_READINGS !== false && atRest }); } catch (e) { res = { ok: false, reason: 'error', grade: 'Low' }; }
       if (forced && !res.ok) res.reason = forced;
       // the colour of the three sets of skin the engine put together, frame by frame: this is what is saved
       try { scan.rois = scan.cells && res.cells ? window.TwinPulse.setsFromCells(scan, res.cells) : (scan.rois || {}); } catch (e2) { scan.rois = {}; }
@@ -358,7 +360,7 @@
     // the PDF shows these as a box of label and value; the screen shows the values on one line under the summary
     state.head = [['Name', p.name], ['Date of report', when.date], ['Age', p.age + ' years'], ['Sex', p.sex]];
     if (state.org) state.head.push(['Org code', state.org]);
-    state.head.push(['Scan signal', res && res.ok ? (res.grade === 'High' ? 'Good' : 'Fair') : 'No reading']);
+    state.head.push(['Scan signal', res && res.ok ? (res.grade === 'High' ? 'Good' : res.weak ? 'Weak' : 'Fair') : 'No reading']);
     state.head.push(['In typical range', sum.inRange + ' of ' + sum.counted + ' readings']);
     state.who = [['Name', p.name], ['Age', p.age + ' years'], ['Sex', p.sex], ['Date', when.date]];
   }
@@ -368,6 +370,10 @@
     var res = state.res, p = state.person, text, tone = '';
     if (!res.ok) { tone = 'is-none'; text = 'No scan reading. The body numbers come from your details.'; }
     else if (res.grade === 'High') text = 'Scan signal: good.';
+    else if (res.weak) {
+      tone = 'is-weak';
+      text = 'Scan signal: weak. For a firmer heart rate, scan again in brighter light, ' + (onComputer ? 'sitting still.' : 'with the phone resting on a table.');
+    }
     else { tone = 'is-fair'; text = 'Scan signal: fair. For the most accurate reading, scan again in brighter light, keeping still.'; }
     if (res.ok && (p.posture === 'After exercise' || p.posture === 'After a walk')) text += ' Taken ' + p.posture.toLowerCase() + ', so a higher heart rate is expected.';
     return { tone: tone, text: text };
@@ -404,10 +410,15 @@
       ['Full scan', state.noSave ? 'Not sent (saving is switched off)' : (state.diagSending || 'Getting ready to send')],
       ['Frames read', meta.frames != null ? meta.frames + (meta.frames_missed_by_page ? ', ' + meta.frames_missed_by_page + ' missed' : ', none missed') : 'none'],
       ['Time for one frame', meta.read_ms != null ? meta.read_ms + ' ms to read the picture, ' + meta.track_ms + ' ms to follow the face' : 'not known'],
-      ['Pulse clearness', two(q.margin) + ' (1.3 or more is needed)'],
-      ['Agreement', (q.readings_agree != null ? q.readings_agree : 0) + ' of 3 ways of reading, ' + (q.areas_agree != null ? q.areas_agree : 0) + ' of 3 sets of skin'],
-      ['Closest rate found', res.ok ? Math.round(res.heart_rate) + ' bpm, shown as the heart rate'
-        : (res.hr_unconfirmed != null ? Math.round(res.hr_unconfirmed) + ' bpm, not sure enough to show' : 'none')],
+      ['Pulse clearness', res.weak
+        ? two(res.whole_range && res.whole_range.margin) + ' over the whole range (1.3 or more is needed); ' + two(q.margin) + ' within the resting range, 45 to 115 bpm (0.3 or more gives a weak reading)'
+        : two(q.margin) + ' (1.3 or more is needed)' + (res.resting_range ? '; ' + two(res.resting_range.margin) + ' within the resting range, 45 to 115 bpm (0.3 or more gives a weak reading)' : '')],
+      ['Agreement', res.weak && res.whole_range
+        ? (res.whole_range.readings_agree || 0) + ' of 3 ways of reading, ' + (res.whole_range.areas_agree || 0) + ' of 3 sets of skin, over the whole range'
+        : (q.readings_agree != null ? q.readings_agree : 0) + ' of 3 ways of reading, ' + (q.areas_agree != null ? q.areas_agree : 0) + ' of 3 sets of skin'],
+      ['Closest rate found', res.ok ? Math.round(res.heart_rate) + ' bpm, shown as the heart rate' + (res.weak ? ' (weak reading)' : '')
+        : (res.hr_unconfirmed != null ? Math.round(res.hr_unconfirmed) + ' bpm, not sure enough to show' : 'none') +
+          (res.resting_range && res.resting_range.closest != null ? '; within the resting range ' + Math.round(res.resting_range.closest) + ' bpm, not clear enough for a weak reading either' : '')],
       ['Breathing', (!res.breathing ? 'not worked out (needs a heart rate first)'
         : res.breathing.ok ? Math.round(res.breathing.rate) + ' a minute, from ' + res.breathing.how
         : res.breathing.not_given === 'two rates' ? 'not counted: two different rhythms were found and neither was clearly the stronger'
@@ -557,6 +568,7 @@
         scan_id: state.scanId, ok: res.ok, reason: res.reason, grade: res.grade, quality: res.quality, timing: res.timing, areas: res.areas,
         hr_track: res.hr_track, beat_times_s: res.beat_times_s, beats_clean_share: res.beats_clean_share, hrv: res.hrv, hrv_check: res.hrv_check,
         breathing: res.breathing, spo2_estimate: res.spo2_estimate, hr_unconfirmed: res.hr_unconfirmed, octave_corrected: res.octave_corrected, background_rhythm: res.background_rhythm,
+        weak: !!res.weak, whole_range: res.whole_range || null, resting_range: res.resting_range || null,
         face_lost_share: res.face_lost_share, brightness_jump_share: res.brightness_jump_share, capture: meta, cells: cellNotes(res.cells)
       },
       signal: scan.t.length ? Store.packSignal(scan) : '',

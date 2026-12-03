@@ -21,7 +21,10 @@
  *   3. Three readings of the pulse on each set: POS and CHROM (published colour-difference methods) and
  *      the least-noise mix (mixPulse). A heart rate is reported only when at least two of the three
  *      readings and at least two of the three sets of skin agree, and it stands clear of the next-best
- *      candidate (see "When is a reading shown?" in analyze).
+ *      candidate (see "When is a reading shown?" in analyzeOnce). When it does not, and the page asks for it
+ *      (a person sitting or standing at rest), the scan is looked at once more within the resting range,
+ *      45 to 115 beats a minute, and a heart rate that stands somewhat clear there is given as a weak
+ *      reading (grade Weak; see WEAK).
  *   4. The heart rate is followed through the scan second by second, in 20-second windows, so a rate
  *      that is settling after activity is still read. (A second reading with 30-second windows was tried
  *      on 2026-12-02: it gave more readings for weak pulses, but also let wrong ones through when there
@@ -35,7 +38,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var VERSION = 'twin-pulse-2.2';
+  var VERSION = 'twin-pulse-2.3';
   var FS = 30;                     // samples a second after resampling
   var HR_MIN = 42, HR_MAX = 190;   // heart rates searched, beats a minute
   // 20 s: twice as long as in version 1. A weak pulse stands twice as far above the noise in a window
@@ -50,6 +53,31 @@
   // weak preference for ordinary heart rates (centre 75, wide): only decides between near-equal candidates
   var LOG_PRIOR = new Float64Array(NB);
   (function () { for (var b = 0; b < NB; b++) { var z = (Math.log(bpmOfBin(b)) - Math.log(75)) / 0.40; LOG_PRIOR[b] = -0.5 * z * z; } })();
+
+  /*
+   * Weak reading (since engine 2.3). Real phone and laptop scans in ordinary room light give a pulse of about
+   * 0.05% of the skin level, and at that size the rule for a reading (clearness 1.3 or more over the whole range
+   * searched, 42 to 190) is met in fewer than 1 scan in 10: on the 16 scans of 2026-12-02 and 2026-12-03, 4 gave
+   * a reading. When the rule is not met and the page asks for it (opts.weak: the person was sitting or standing
+   * at rest), the scan is looked at once more with the search kept to the resting range, 45 to 115, and the
+   * heart rate found there is given as a weak reading if it stands at least 0.3 clear of the best other rate
+   * in that range and is not at its edge. A weak reading is shown with no typical range and no verdict, and the
+   * page says it may be off.
+   * Checked on made-up scans with the noise of real cameras (bench of 2026-12-03, 200 scans at each size, heart
+   * rates spread evenly from 48 to 118):
+   *   pulse 0.04%: a reading in 55 of 100 scans, against 2 without the weak reading; of the weak readings,
+   *                72 in 100 within 5 bpm of the truth and 79 in 100 within 10
+   *   pulse 0.05%: 75 in 100 against 10; weak readings 85 in 100 within 5 bpm, 89 within 10
+   *   pulse 0.06%: 88 in 100 against 21; weak readings 91 in 100 within 5 bpm, 95 within 10
+   *   pulse 0.03%: 45 in 100 against none; weak readings only 48 in 100 within 5 bpm
+   *   no pulse:    a weak reading in 37 of 100 scans (between 47 and 113). That is the price: with a pulse
+   *                this faint, a weak reading cannot be told apart from noise every time, which is why it is
+   *                marked as weak and given no verdict.
+   * Higher limits give fewer weak readings and fewer that are off (0.4: 65 in 100 at 0.05%, 89 in 100 of them
+   * within 5 bpm, 24 in 100 with no pulse; 0.6: 50 in 100, 91 in 100 within 5 bpm, 8 in 100 with no pulse).
+   * Not given after exercise or a walk, when the heart rate may be above the resting range.
+   */
+  var WEAK = { LO: 45, HI: 115, CLEAR: 0.3 };
 
   // ------------------------------------------------------------------ small maths
   function mean(a) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return a.length ? s / a.length : 0; }
@@ -471,9 +499,26 @@
    *   ok:   [1 | 0 ..]           1 when the face was found in that frame (optional)
    * }
    */
+  // The scan is looked at over the whole range first. If that gives no reading and the page asks for a weak
+  // reading (opts.weak), it is looked at once more within the resting range (see WEAK).
   function analyze(scan, opts) {
     opts = opts || {};
+    var res = analyzeOnce(scan, opts);
+    if (res.ok || res.reason !== 'no_clear_pulse' || !opts.weak) return res;
+    var w = analyzeOnce(scan, Object.assign({}, opts, { range: [WEAK.LO, WEAK.HI], weakPass: true }));
+    var whole = { closest: res.hr_unconfirmed, margin: res.quality ? res.quality.margin : null,
+      readings_agree: res.quality ? res.quality.readings_agree : null, areas_agree: res.quality ? res.quality.areas_agree : null };
+    if (w.ok) { w.whole_range = whole; return w; }
+    res.resting_range = { closest: w.hr_unconfirmed != null ? w.hr_unconfirmed : null, margin: w.quality ? w.quality.margin : null };
+    return res;
+  }
+
+  function analyzeOnce(scan, opts) {
+    opts = opts || {};
     WIN_S = opts.window_s || WIN_DEFAULT;
+    // range of heart rates searched: the whole range, or the resting range on the second look for a weak reading
+    var rLo = opts.range ? opts.range[0] : HR_MIN, rHi = opts.range ? opts.range[1] : HR_MAX;
+    var binLo = opts.range ? Math.max(0, Math.round(rLo / STEP) - BIN_LO) : 0, binHi = opts.range ? Math.min(NB - 1, Math.round(rHi / STEP) - BIN_LO) : NB - 1;
     var t = scan.t, n = t ? t.length : 0;
     var res = { version: VERSION, ok: false, reason: '', grade: 'Low' };
     if (!n || n < 150) { res.reason = 'too_few_frames'; return res; }
@@ -650,12 +695,14 @@
       return R;
     }
     // total evidence = sum over the readings of log(1 + evidence), plus the weak prior spread over the slices
+    // (rates outside the range searched get none, so no path goes there)
     function combine(groups) {
       var out = [];
       for (var tq = 0; tq < T; tq++) {
         var f = new Float64Array(NB);
         if (sliceOk[tq]) {
           for (var b = 0; b < NB; b++) {
+            if (b < binLo || b > binHi) { f[b] = -5; continue; }
             var s = 0;
             for (var g = 0; g < groups.length; g++) s += Math.log(1 + groups[g][tq][b]);
             f[b] = s + 6 * LOG_PRIOR[b] / T;
@@ -696,7 +743,7 @@
     var halfPath = new Int32Array(T), halfInBand = true;
     for (ti = 0; ti < T; ti++) {
       var hb = Math.round((hrT[ti] / 2) / STEP) - BIN_LO;
-      if (hb < 3) { halfInBand = false; break; }
+      if (hb < 3 || hb - 2 < binLo) { halfInBand = false; break; }
       // strongest bin within about 1 bpm of exactly half the chosen rate
       var bb = hb;
       for (var z = hb - 2; z <= hb + 2; z++) if (F[ti][z] > F[ti][bb]) bb = z;
@@ -708,7 +755,7 @@
       var oneHalfPath = new Int32Array(T), oneHalfInBand = true;
       for (ti = 0; ti < T; ti++) {
         var ob = Math.round((hrT[ti] * 1.5) / STEP) - BIN_LO;
-        if (ob > NB - 4) { oneHalfInBand = false; break; }
+        if (ob > NB - 4 || ob + 2 > binHi) { oneHalfInBand = false; break; }
         var ob2 = ob;
         for (var z2 = ob - 2; z2 <= ob + 2; z2++) if (F[ti][z2] > F[ti][ob2]) ob2 = z2;
         oneHalfPath[ti] = ob2;
@@ -846,14 +893,19 @@
     // A rate at the very edge of the range searched (within 2 beats of 42 or of 190) is not taken either: the
     // rhythm may lie outside the range, with only its skirt reaching in. One of 3,500 made-up scans with no
     // pulse got a reading of 190 that way in version 2.1.
-    var atEdge = hrSpec <= HR_MIN + 2 || hrSpec >= HR_MAX - 2;
+    var atEdge = hrSpec <= rLo + 2 || hrSpec >= rHi - 2;
     var beatsTimed = !!(tn && tn.sigma_ms <= 60);
     // Counting beats is a further check on the rate, but only when single beats can be timed (to 60 ms or
     // better): with a weak pulse the count is noise, and the followed rate stands on its own.
     var grade = 'Low', gapOk = beatGap == null || !beatsTimed || beatGap <= 4;
     res.quality.at_edge = atEdge;
     var setsNeeded = Math.min(2, usable.length);
-    if (margin >= (opts.marginHigh || 1.6) && areaAgree >= setsNeeded && votes >= 2 && gapOk && !atEdge) grade = 'High';
+    if (opts.weakPass) {
+      // second look, within the resting range: only a weak reading can come of it (see WEAK)
+      res.range_searched = [rLo, rHi];
+      if (margin >= (opts.weakClear || WEAK.CLEAR) && !atEdge) grade = 'Weak';
+    }
+    else if (margin >= (opts.marginHigh || 1.6) && areaAgree >= setsNeeded && votes >= 2 && gapOk && !atEdge) grade = 'High';
     else if (margin >= (opts.marginMedium || 1.3) && areaAgree >= setsNeeded && votes >= 2 && gapOk && !atEdge) grade = 'Medium';
     res.grade = grade;
     res.hr_source = hrSource;
@@ -861,6 +913,7 @@
     if (grade === 'Low') { res.reason = 'no_clear_pulse'; res.hr_unconfirmed = round1(hr); return res; }
 
     res.ok = true;
+    res.weak = grade === 'Weak';
     res.heart_rate = round1(hr);
     var early = used.filter(function (z) { return z <= 5; }), late = used.filter(function (z) { return z >= T - 6; });
     res.heart_rate_start = early.length ? round1(mean(early.map(function (z) { return hrT[z]; }))) : null;
@@ -938,8 +991,9 @@
     res.breathing = breathingRate({ lum: lum, valid: valid, beats: beats, hrv: hrv, gy: gy, gs: gs, fromCells: !!(scan.cells && scan.cells.data) });
     if (opts.hide_breathing && res.breathing) { res.breathing.candidate = res.breathing.ok ? res.breathing.rate : null; res.breathing.ok = false; res.breathing.held_back = true; }
 
-    // ---- oxygen level, estimate only (see oxygenEstimate)
-    res.spo2_estimate = oxygenEstimate(all, valid, hrLo, hrHi);
+    // ---- oxygen level, estimate only (see oxygenEstimate). Not with a weak reading: the formula works on the
+    // size of the pulse in red against blue, and a pulse that faint gives no usable size.
+    res.spo2_estimate = res.weak ? null : oxygenEstimate(all, valid, hrLo, hrHi);
     return res;
   }
 

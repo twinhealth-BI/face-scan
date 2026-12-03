@@ -180,6 +180,7 @@ input:focus-visible { border-color: var(--magenta); box-shadow: 0 0 0 3px rgba(1
 .signal { display: flex; align-items: center; gap: 9px; margin: 8px 2px 0; font-size: 13.5px; font-weight: 500; color: var(--navy); }
 .signal .q-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--good); flex: none; }
 .signal.is-fair .q-dot { background: var(--warn); }
+.signal.is-weak .q-dot { background: transparent; border: 2px solid var(--warn); box-sizing: border-box; }
 .signal.is-none .q-dot { background: var(--muted); }
 
 /* tabs */

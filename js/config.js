@@ -11,13 +11,18 @@
  *                    so a scan travels as several deliveries: the record first, then the signal in pieces.
  */
 window.TWIN_CONFIG = {
-  PAGE_VERSION: 'twin-face-scan-2.5',
+  PAGE_VERSION: 'twin-face-scan-2.6',
   SCAN_SECONDS: 60,
   // Estimates: blood pressure, mean arterial pressure, oxygen level, cardiac output and stroke volume by formula,
   // the breathing rate, and the usual values of SDNN, RMSSD, pNN50 and the stress index when the scan could not
-  // measure them. true = shown on the results screen and the PDF, marked "Estimate".
+  // measure them. true = shown on the results screen and the PDF, each with one line saying where it comes from.
   // false = left out, and those readings say what is needed to get them. They are not measurements either way.
   SHOW_ESTIMATES: true,
+  // Weak readings (since version 2.6): when the pulse is too faint for a reading, the heart rate that stands
+  // somewhat clear within the resting range, 45 to 115, is shown as a weak reading: with no typical range and no
+  // verdict, and a line saying it may be off. Only for a person sitting or standing at rest. See WEAK in
+  // engine.js for how often such a reading is right. true = on; false = no reading is given in that case.
+  WEAK_READINGS: true,
   // Hold the camera's exposure and white balance still during the scan, where the phone allows it (camera.js, hold).
   // 'on' = every scan; 'test' = only on the test link (...&diag); 'off' = never.
   // Off since version 2.3. On the test link of version 2.2 an Android phone went back and forth between the
