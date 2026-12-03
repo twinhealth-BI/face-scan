@@ -45,7 +45,7 @@ const probe = () => {
     const look = async name => { const p = await page.evaluate(probe); if (p.scroll > p.vw || p.over.length) found.push(name + ': page ' + p.scroll + ' wide on a ' + p.vw + ' screen; ' + p.over.join(' | ')); };
 
     await look('details');
-    await page.click('details.more summary'); await look('details with device readings open');
+    // the device readings box (details.more) is gone since version 2.8
     await page.check('input[name=height_unit][value=ft]', { force: true }).catch(() => {}); await look('details, height in feet');
     await page.check('input[name=height_unit][value=cm]', { force: true }).catch(() => {});
     await page.fill('#i-name', person.name); await page.fill('#i-mobile', '98765 43210'); await page.fill('#i-email', 'venkata.subrahmanyam.raghavendra@example.com');

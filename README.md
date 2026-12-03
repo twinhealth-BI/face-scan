@@ -18,8 +18,9 @@ person's details.
 2. Get ready: position (sitting, standing, after a walk, after exercise) and three tips.
 3. Scan: face inside the oval, 60 seconds, progress shown in percent. If the face shifts during the
    minute, the page says so and the minute starts again (see While the camera is on).
-4. Results: how many readings are in their typical range, then four tabs (Key vitals, Heart, Stress,
-   Body) with a range bar for each reading. Download the PDF report, or scan again.
+4. Results: the Twin Composite Health Score (0 to 100, since version 3.0) with how many readings are in
+   their typical range, then four tabs (Key vitals, Heart, Stress, Body) with a range bar for each
+   reading. Download the PDF report, or scan again.
 
 The video never leaves the phone or computer. Only the readings and the colour signal of the skin
 are sent. The page works in a phone browser and a computer browser; the few sentences that name the
@@ -104,6 +105,7 @@ without a shift (see Made-up scans with a weak pulse).
 | BMI, waist-to-height, ABSI, body fat, lean mass, body water, blood volume, ideal weight, resting energy | Worked out from the details typed in |
 | Blood pressure, oxygen level, mean arterial pressure | Worked out by formula; the note at the top of Key vitals says they are not measured. The scan does not measure them (see Estimates by formula) |
 | Cardiac output, stroke volume | Worked out by formula from heart rate, age, height and weight (see Estimates by formula) |
+| Twin Composite Health Score | Worked out from heart rate, breathing rate, stress index, oxygen level and VO2 max (see Twin Composite Health Score) |
 
 Three kinds of reading are kept apart on the screen and in the PDF: measured (with a typical range and
 a verdict), worked out from the details typed in (small tiles), and calculated (see Estimates by
@@ -111,6 +113,57 @@ formula: the number, one line under it saying where it comes from, no typical ra
 counted in "readings in the typical range"). A reading with nothing behind it is shown as "Not
 available" with what is needed to get it.
 Every formula is written out in words in `js/calc.js`, and the ranges behind the bars in `js/report.js`.
+
+## Twin Composite Health Score
+
+Since version 3.0 the results open with the Twin Composite Health Score: one number from 0 to 100,
+worked out from five readings of the report with the formula of the Twin Health Score methodology
+(`compositeScore` in `js/calc.js`). The ring at the top shows it with its band and one line saying what
+it is worked out from; the count of readings in their typical range, the top up to version 2.9, is the
+line under it. The PDF has it in a box under the name. It is saved with every scan that has a heart rate.
+
+| Part | Points | Basis |
+|---|---|---|
+| Start | 75 | Methodology |
+| Heart rate | 1.8 off for every beat below 60; 0.12 off for every beat above 75 | Methodology |
+| Breathing rate | 3.9 off for every breath below 12; 0.5 off for every breath above 16 | Methodology |
+| Stress (0 to 1) | 29.5 x (stress - 0.55) off when the stress is above 0.55 | Methodology |
+| Oxygen level | 0.65 off for every point below 98 | Methodology |
+| VO2 max | 0.37 off for every point below 35 | Methodology |
+| Result | Rounded to a whole number (a half goes up), kept between 0 and 100 | Methodology |
+
+Bands: Strong 80 and above, Building 60 to 79, Low below 60.
+
+| Reading | Taken from |
+|---|---|
+| Heart rate | The scan. A weak reading counts too; the score then has no band, and its line says the score may be off |
+| Breathing rate | Counted by the scan, or else the usual value for age, sex and heart rate |
+| Stress | The stress index measured by the scan, or else its usual value, put on the 0-to-1 scale (below) |
+| Oxygen level | The formula estimate |
+| VO2 max | Worked out from heart rate and age |
+
+The formula was fitted on the vendor's stress index, a number from 0 to 1. The stress index of this
+page (Baevsky) is on another scale, so its band gives the value:
+
+| Stress index | Stress used | Basis |
+|---|---|---|
+| 150 or below (low or normal) | 0.55, nothing taken off | Top of the formula's best band |
+| 151 to 500 (elevated) | 0.64 | Middle value of the vendor's stress index in 38 vendor scans (Aurae sheet, 2026-12-03) |
+| Above 500 (high) | 0.71 | Highest value in the same scans |
+
+What to know about it:
+
+- Nothing can score above 75, so the band Strong cannot be reached. The methodology was fitted on 261
+  members whose vendor scores went up to 78.
+- When the scan cannot count the breaths or time single heartbeats, the breathing rate and the stress
+  index are usual values and the oxygen level is a formula estimate. The score then moves mostly with
+  the heart rate and the age.
+- A missing reading takes nothing off. Without a heart rate there is no score, and the top of the
+  results is the count of readings in their typical range, as up to version 2.9.
+- Checked on the same 38 vendor scans with the vendor's own readings put in: where the vendor's
+  breathing rate was 10 or more (30 scans), the formula came within 2 points of the vendor's score in 17
+  and within 3 points in 24, at most 7 off; where it was 6 or 7 breaths (8 scans), the formula was 3 to
+  12 points under the vendor's score.
 
 ## Estimates by formula
 
@@ -576,7 +629,7 @@ Google Sheet "Twin Face Scan":
 
 | Tab | What it holds |
 |---|---|
-| Scans | One row per scan attempt, with or without a reading (89 columns) |
+| Scans | One row per scan attempt, with or without a reading (92 columns since version 3.0: the last three hold the Twin Composite Health Score, its band and the stress value used) |
 | Accuracy check | Counts, reasons for no reading, scan heart rate against device pulse, calculated blood pressure and oxygen against device readings |
 | Column guide | What every column holds and how it is worked out |
 | Raw data | Exactly what the page sent, including the colour signal, so any reading can be worked out again |
@@ -614,7 +667,7 @@ with that Scan ID (and without `"what":"cells"`), order them by `part`, and join
 | `js/camera.js` | Camera, face finding, reading the face window for every frame |
 | `js/track.js` | Keeping 36 skin cells on the same skin, to a small part of a pixel; the two movement rules (hold still, starting the minute again) |
 | `js/engine.js` | Which cells count, heart rate, beat timing, variation readings, quality grade, breathing rate, oxygen estimate |
-| `js/calc.js` | Body and heart calculations, the formula estimates of blood pressure and cardiac output, and the usual heartbeat variation for age, sex and heart rate |
+| `js/calc.js` | Body and heart calculations, the formula estimates of blood pressure and cardiac output, the usual heartbeat variation for age, sex and heart rate, and the Twin Composite Health Score |
 | `js/report.js` | Results screen and PDF report |
 | `js/store.js` | Sending a scan to the sheet |
 | `js/app.js` | The flow from details to results |
@@ -631,6 +684,10 @@ with that Scan ID (and without `"what":"cells"`), order them by `part`, and join
   the sheet's script editor (Extensions > Apps Script), run `setup`, and send a value with the same
   key from `saveToSheet` in `js/app.js`.
 - Range bars: `BANDS` in `js/report.js`.
+- Twin Composite Health Score: `compositeScore` (points and bands) and `stressForScore` (stress on the
+  0-to-1 scale) in `js/calc.js`. Its three columns reach the Scans tab only after `backend/Code.gs` of
+  version 3.0 is pasted into the sheet's script editor and `setup` is run; until then the score is in
+  the scan record in Raw data.
 - Calculated values on or off: `SHOW_ESTIMATES` in `js/config.js`.
 - Weak readings on or off: `WEAK_READINGS` in `js/config.js`; the limit for one (0.3) is `WEAK.CLEAR` in
   `js/engine.js` (see Weak readings for what a higher limit does). The text of the Signal quality
@@ -645,7 +702,7 @@ with that Scan ID (and without `"what":"cells"`), order them by `part`, and join
 
 ```
 node tests/test_backend.js      sheet script: tabs, typed rows, no formulas from typed text, no double rows
-node tests/test_calc.js         body and heart calculations and the formula estimates against a sample report; usual heartbeat variation against the published table
+node tests/test_calc.js         body and heart calculations and the formula estimates against a sample report; usual heartbeat variation against the published table; the Twin Composite Health Score against sums worked out by hand
 node tests/test_moving.js       the "Hold still" message and starting the minute again, on made-up traces of a shaking hand, drift, sway and a shift
 node tests/signal_bench.js js/engine.js --n 300 --A 0,0.06,0.1      engine on made-up cell signals: none shown without a pulse, how many with a weak one
 node tests/signal_bench.js js/engine.js --n 300 --A 0.5,0.8 --broad      the same with a strong pulse: when SDNN and RMSSD are measured, and how close

@@ -103,4 +103,33 @@ for (const sex of ['Male', 'Female', 'Other']) for (let a = 18; a <= 95; a++) fo
 }
 expect('always from 12 to 20, over ' + n3 + ' cases: cases outside', outside, 0);
 expect('a faster heart never gives a lower value: cases out of order', down, 0);
+
+// Twin Composite Health Score (calc.js, compositeScore; since page version 3.0): 75 minus the points taken off,
+// checked against sums worked out by hand.
+const cs = (hr, breathing, stress, spo2, vo2) => c.compositeScore({ hr: hr, breathing: breathing, stress: stress, spo2: spo2, vo2: vo2 });
+console.log('\nTwin Composite Health Score');
+expect('every reading in its best band: 75, Building', [cs(68, 14, 0.5, 99, 40).score, cs(68, 14, 0.5, 99, 40).band], [75, 'Building']);
+// heart rate 94: 0.12 x 19 = 2.28; breathing 21: 0.5 x 5 = 2.5; stress 0.68: 29.5 x 0.13 = 3.835; oxygen 99: 0; VO2 max 27.51: 0.37 x 7.49 = 2.7713
+// 75 - 11.3863 = 63.61, so 64 (one of the vendor scans, whose own score was 65)
+expect('heart rate 94, breathing 21, stress 0.68, oxygen 99, VO2 max 27.51 (by hand 63.61)', cs(94, 21, 0.68, 99, 27.51),
+  { score: 64, band: 'Building', off: { heart_rate: 2.28, breathing: 2.5, stress: 3.84, oxygen: 0, vo2_max: 2.77 } });
+// heart rate 80: 0.6; breathing 7: 3.9 x 5 = 19.5; stress 0.68: 3.835; 75 - 23.935 = 51.07, so 51 (vendor's own score 62)
+expect('heart rate 80, breathing 7, stress 0.68, oxygen 99, VO2 max 37.29 (by hand 51.07): Low', [cs(80, 7, 0.68, 99, 37.29).score, cs(80, 7, 0.68, 99, 37.29).band], [51, 'Low']);
+// heart rate 57: 1.8 x 3 = 5.4; oxygen 96: 0.65 x 2 = 1.3
+expect('heart rate 57, oxygen 96, the rest in band (by hand 68.3)', cs(57, 14, 0.55, 96, 40).score, 68);
+expect('a half goes up: breathing 17 takes off 0.5, so 74.5 gives 75', cs(70, 17, 0.55, 98, 35).score, 75);
+expect('heart rate 52 takes off 1.8 x 8 = 14.4: 61, Building', [cs(52, 14, 0.5, 99, 40).score, cs(52, 14, 0.5, 99, 40).band], [61, 'Building']);
+expect('heart rate 51 takes off 1.8 x 9 = 16.2: 59, Low', [cs(51, 14, 0.5, 99, 40).score, cs(51, 14, 0.5, 99, 40).band], [59, 'Low']);
+expect('a missing reading takes nothing off: heart rate 68 alone gives 75', cs(68, null, null, null, null).score, 75);
+expect('no heart rate: no score', cs(null, 14, 0.6, 97, 40), null);
+expect('never below 0 (heart rate 20, breathing 2)', cs(20, 2, 1, 80, 5).score, 0);
+let above = 0;
+for (let hr = 40; hr <= 140; hr += 2) for (let br = 4; br <= 30; br += 2) for (const st of [0.5, 0.64, 0.71]) for (const o2 of [94, 96, 98, 100]) for (const vo of [15, 30, 45]) {
+  const x = cs(hr, br, st, o2, vo); if (x.score > 75) above++;
+}
+expect('never above 75 over every combination tried: cases above', above, 0);
+// stress value of the score from the stress index (Baevsky), by band
+expect('stress index 50, 150, 151, 349, 500, 501, 592, 1088 give', [50, 150, 151, 349, 500, 501, 592, 1088].map(c.stressForScore), [0.55, 0.55, 0.64, 0.64, 0.64, 0.71, 0.71, 0.71]);
+expect('stress index 150.4 is taken as 150', c.stressForScore(150.4), 0.55);
+expect('no stress index: no value', c.stressForScore(null), null);
 process.exit(bad ? 1 : 0);

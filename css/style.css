@@ -155,15 +155,23 @@ input:focus-visible { border-color: var(--magenta); box-shadow: 0 0 0 3px rgba(1
 .retry-tips li { position: relative; padding: 10px 0 10px 26px; border-top: 1px solid var(--line-soft); font-size: 15.5px; }
 .retry-tips li::before { content: ''; position: absolute; left: 4px; top: 18px; width: 8px; height: 8px; border-radius: 50%; background: var(--magenta); }
 
-/* summary: how many readings are in their typical range */
+/* summary: the Twin Composite Health Score (since version 3.0) with the count of readings in their typical range
+   under it; without a heart rate, the count alone, as up to version 2.9 */
 .summary { display: grid; grid-template-columns: 104px 1fr; gap: 16px; align-items: center; background: var(--paper); border-radius: 20px; padding: 16px 18px; box-shadow: 0 10px 34px rgba(45, 64, 121, .1); }
 .sum-ring { width: 104px; height: 104px; display: block; }
 .sum-track { fill: none; stroke: var(--line-soft); stroke-width: 9; }
 .sum-arc { fill: none; stroke: var(--good); stroke-width: 9; stroke-linecap: round; }
+.sum-arc.is-building { stroke: var(--navy); }
+.sum-arc.is-low { stroke: var(--warn); }
+.sum-arc.is-weak { stroke: var(--muted); }
 .sum-num { font-size: 38px; font-weight: 700; fill: var(--navy); text-anchor: middle; letter-spacing: -.02em; }
 .sum-of { font-size: 13px; font-weight: 500; fill: var(--muted); text-anchor: middle; }
 .sum-text h2 { margin: 0 0 4px; font-size: 19px; line-height: 1.2; font-weight: 700; color: var(--navy); letter-spacing: -.01em; }
 .sum-text p { margin: 0; font-size: 13.5px; color: var(--muted); }
+.sum-text .sum-band { margin: 0 0 4px; font-size: 15px; font-weight: 700; color: var(--good); }
+.sum-text .sum-band.is-building { color: var(--navy); }
+.sum-text .sum-band.is-low { color: var(--warn); }
+.sum-text .sum-count { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
 /* Name, age, sex, date with a dot between them. Each piece carries its dot in a 17px space on its
    left, pulled back by the same 17px, so a piece that starts a new line (long name, narrow phone)
    has its dot outside the box, where it is cut off. No line ever starts with a dot. */

@@ -31,6 +31,12 @@
  * a line under it: "Read from a weak pulse signal, so it may be off." So is the heart utilisation worked out
  * from it (without the line).
  * A value that is neither measured nor calculated says what is needed to get it.
+ *
+ * Since version 3.0 the top of the results, and a box at the top of the PDF, is the Twin Composite Health Score
+ * (calc.js, compositeScore): 0 to 100, worked out from the heart rate, breathing rate, stress index, oxygen level and
+ * VO2 max as this report shows them, with its band (Strong, Building, Low) and a line saying what it is worked out from.
+ * With a weak heart rate it has no band and the line says the score may be off. The count of readings in their typical
+ * range, the top up to version 2.9, is the line under it, and the whole top again when there is no heart rate.
  */
 window.TwinReport = (function () {
   'use strict';
@@ -99,7 +105,7 @@ window.TwinReport = (function () {
   /*
    * person:  { name, age, sex, height_cm, weight_kg, waist_cm, bp_sys, bp_dia, spo2, device_pulse }
    * res:     result of TwinPulse.analyze
-   * Returns { sections: [{ id, title, note, rows: [...] }], summary: { inRange, counted }, flat: {...} }
+   * Returns { sections: [{ id, title, note, rows: [...] }], summary: { inRange, counted }, score: { value, band, weak, stress, off } or null, flat: {...} }
    *   a row:  { name, about, value, unit, typical, state, missing, source, badge, tip, tile, parts }
    *   state:  'in' = inside the typical range, 'out' = outside it, '' = no typical range applies
    *   parts:  the bars of the row, [{ label, value, unit, bar, place }]; one bar for most rows, two for blood pressure
@@ -252,8 +258,17 @@ window.TwinReport = (function () {
     var inRange = 0, counted = 0;
     sections.forEach(function (sec) { sec.rows.forEach(function (r) { if (r.state) { counted++; if (r.state === 'in') inRange++; } }); });
 
-    return { sections: sections, summary: { inRange: inRange, counted: counted },
-      flat: { hr: hr, breathing: br, hrv: hrv, body: body, heart: heart, map: map,
+    // Twin Composite Health Score (since version 3.0; calc.js, compositeScore), from the readings as this report shows
+    // them: the breathing rate counted by the scan or else its usual value, the stress index measured by the scan or else
+    // its usual value, the oxygen level from a device or else the formula estimate. With a weak heart rate the score is
+    // shown with no band, like the heart rate itself.
+    var stressUsed = calc.stressForScore(hrv ? hrv.stress_index : usual.stress_index);
+    var cs = calc.compositeScore({ hr: hr, breathing: has(br) ? br : brUsual, stress: stressUsed,
+      spo2: has(person.spo2) ? person.spo2 : o2Est, vo2: heart.vo2_max });
+    var score = cs ? { value: cs.score, band: weak ? '' : cs.band, weak: weak, stress: stressUsed, off: cs.off } : null;
+
+    return { sections: sections, summary: { inRange: inRange, counted: counted }, score: score,
+      flat: { hr: hr, breathing: br, hrv: hrv, body: body, heart: heart, map: map, score: score,
         // the estimates, kept apart from device readings all the way to the sheet
         est: { bp_sys: circ.bp_sys, bp_dia: circ.bp_dia, map: circ.map, cardiac_output_l: circ.cardiac_output_l, stroke_volume_ml: circ.stroke_volume_ml, spo2: o2Est,
           sdnn: usual.sdnn_ms, rmssd: usual.rmssd_ms, pnn50: usual.pnn50_pct, stress_index: usual.stress_index, breathing: brUsual } } };
@@ -304,18 +319,42 @@ window.TwinReport = (function () {
       ((got ? r.about : (r.missing || r.about)) ? '<p>' + esc(got ? r.about : (r.missing || r.about)) + '</p>' : '') + '</div>';
   }
 
+  // the ring at the top: an arc for a share (0 to 1), a number in the middle and a word under it
+  function ringSvg(share, num, under, tone) {
+    var C = 2 * Math.PI * 50;
+    return '<svg class="sum-ring" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="50" class="sum-track"/>' +
+      (share > 0 ? '<circle cx="60" cy="60" r="50" class="sum-arc' + (tone ? ' ' + tone : '') + '" stroke-dasharray="' + (C * share).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 60 60)"/>' : '') +
+      '<text x="60" y="58" class="sum-num">' + esc(num) + '</text><text x="60" y="78" class="sum-of">' + esc(under) + '</text></svg>';
+  }
+  var BAND_TONE = { Strong: 'is-strong', Building: 'is-building', Low: 'is-low' };
+  // the line under the score (also on the PDF): what it is worked out from
+  function scoreNote(sc) {
+    return 'Worked out from your heart rate, breathing rate, stress index, oxygen level and VO2 max.' +
+      (sc.weak ? ' The heart rate is from a weak pulse signal, so the score may be off.' : '');
+  }
+  function countLine(s) {
+    return s.inRange + ' of ' + s.counted + (s.counted === 1 ? ' reading is' : ' readings are') + ' in the typical range.';
+  }
+
   /*
    * head: [[label, value], ...] with the name first, as used on the PDF.
    * note: one line shown under the summary (how good the scan signal was).
    */
   function render(container, model, head, note) {
-    var s = model.summary, share = s.counted ? s.inRange / s.counted : 0, C = 2 * Math.PI * 50, h = '';
-    h += '<section class="summary"><svg class="sum-ring" viewBox="0 0 120 120" aria-hidden="true">' +
-      '<circle cx="60" cy="60" r="50" class="sum-track"/>' +
-      (share > 0 ? '<circle cx="60" cy="60" r="50" class="sum-arc" stroke-dasharray="' + (C * share).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 60 60)"/>' : '') +
-      '<text x="60" y="58" class="sum-num">' + s.inRange + '</text><text x="60" y="78" class="sum-of">of ' + s.counted + '</text></svg>' +
-      '<div class="sum-text"><h2>' + s.inRange + ' of ' + s.counted + ' readings are in the typical range</h2>' +
-      '<p>' + (s.inRange === s.counted ? 'Every reading that has a typical range is inside it.' : 'The ' + (s.counted - s.inRange === 1 ? 'other is' : 'others are') + ' marked in amber below.') + '</p></div></section>';
+    var s = model.summary, sc = model.score, share = s.counted ? s.inRange / s.counted : 0, h = '';
+    if (sc) {
+      // since version 3.0 the top of the results is the Twin Composite Health Score (calc.js, compositeScore); the count
+      // of readings in their typical range, the top up to 2.9, is the line under it
+      var tone = sc.band ? BAND_TONE[sc.band] : 'is-weak';
+      h += '<section class="summary">' + ringSvg(sc.value / 100, sc.value, 'of 100', tone) +
+        '<div class="sum-text"><h2>Twin Composite Health Score</h2>' +
+        (sc.band ? '<p class="sum-band ' + tone + '">' + esc(sc.band) + '</p>' : '') +
+        '<p>' + esc(scoreNote(sc)) + '</p>' + (s.counted ? '<p class="sum-count">' + esc(countLine(s)) + '</p>' : '') + '</div></section>';
+    } else {
+      h += '<section class="summary">' + ringSvg(share, s.inRange, 'of ' + s.counted, '') +
+        '<div class="sum-text"><h2>' + s.inRange + ' of ' + s.counted + ' readings are in the typical range</h2>' +
+        '<p>' + (s.inRange === s.counted ? 'Every reading that has a typical range is inside it.' : 'The ' + (s.counted - s.inRange === 1 ? 'other is' : 'others are') + ' marked in amber below.') + '</p></div></section>';
+    }
     h += '<p class="who"><strong>' + esc(head[0][1]) + '</strong>' + head.slice(1).map(function (p) { return ' <span>' + esc(p[1]) + '</span>'; }).join('') + '</p>';
     if (note) h += '<p class="signal ' + esc(note.tone) + '"><span class="q-dot"></span>' + esc(note.text) + '</p>';
     h += '<div class="tabs" role="tablist" aria-label="Results">';
@@ -415,6 +454,25 @@ window.TwinReport = (function () {
         doc.setFont('helvetica', 'bold'); color(INK); doc.text(latin(p[1]) || '-', cx + doc.getTextWidth(latin(p[0]) + ':  '), cy);
       });
       y += boxH + 9;
+
+      // ---- the Twin Composite Health Score (since version 3.0): name and what it is worked out from on the left,
+      // the number and its band on the right
+      var sc = model.score;
+      if (sc) {
+        var rx = PW - M - 6, bandTone = sc.band === 'Strong' ? GREEN : sc.band === 'Low' ? AMBER : sc.band ? NAVY : MUTED;
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+        var scLines = doc.splitTextToSize(latin(scoreNote(sc)), PW - 2 * M - 60);
+        var scH = Math.max(23, 15 + scLines.length * 3.8);
+        doc.setDrawColor(210, 214, 228); doc.setLineWidth(0.3); fill([255, 255, 255]);
+        doc.roundedRect(M, y, PW - 2 * M, scH, 3, 3, 'FD');
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); color(NAVY); doc.text('Twin Composite Health Score', M + 6, y + 8.5);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); color(MUTED); doc.text(scLines, M + 6, y + 14);
+        doc.setFontSize(9.5); doc.text('of 100', rx, y + 12, { align: 'right' });
+        var ofW = doc.getTextWidth('of 100');
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(26); color(INK); doc.text(String(sc.value), rx - ofW - 2, y + 12, { align: 'right' });
+        if (sc.band) { doc.setFontSize(10.5); color(bandTone); doc.text(latin(sc.band), rx, y + 18.5, { align: 'right' }); }
+        y += scH + 9;
+      }
 
       // one range bar inside a value box: equal bands, the reading's band coloured, a pin at the reading
       function drawBar(part, x, top, w) {

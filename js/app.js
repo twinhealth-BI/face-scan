@@ -518,7 +518,10 @@
       sdnn_est: m.est.sdnn, rmssd_est: m.est.rmssd, pnn50_est: m.est.pnn50, stress_index_est: m.est.stress_index,
       // usual breathing rate for the person's age, sex and heart rate (calc.js typicalBreathing): saved with every reading, next to
       // the breathing rate column, which stays empty unless the scan itself counted the breaths
-      breathing_est: m.est.breathing
+      breathing_est: m.est.breathing,
+      // Twin Composite Health Score (since version 3.0; calc.js compositeScore), as shown on the results and the PDF
+      composite_score: m.score ? m.score.value : '', composite_band: m.score ? m.score.band : '',
+      composite_stress: m.score && m.score.stress != null ? m.score.stress : ''
     };
     var item = {
       values: v,

@@ -263,6 +263,76 @@
     return r(Math.max(BREATHING.least, Math.min(BREATHING.most, v)), 0);
   }
 
+  /*
+   * Twin Composite Health Score, 0 to 100 (since page version 3.0): one number worked out from five readings of the
+   * report, with the formula of the Twin Health Score methodology. It starts at 75 and takes points off for every
+   * reading that lies outside its best band:
+   *
+   *   score = 75
+   *           - 1.8 x (60 - heart rate)          when the heart rate is below 60
+   *           - 0.12 x (heart rate - 75)         when the heart rate is above 75
+   *           - 3.9 x (12 - breathing rate)      when the breathing rate is below 12
+   *           - 0.5 x (breathing rate - 16)      when the breathing rate is above 16
+   *           - 29.5 x (stress - 0.55)           when the stress (0 to 1, see stressForScore) is above 0.55
+   *           - 0.65 x (98 - oxygen level)       when the oxygen level is below 98
+   *           - 0.37 x (35 - VO2 max)            when the VO2 max is below 35
+   *   rounded to a whole number (a half goes up) and kept between 0 and 100.
+   *
+   *   Bands: Strong 80 and above, Building 60 to 79, Low below 60.
+   *
+   * The heart rate is needed; without it there is no score. Any other reading that is missing takes nothing off, as
+   * in the methodology.
+   *
+   * What to know about it:
+   *   - Nothing can score above 75, so the band Strong cannot be reached. The methodology was fitted on 261 members
+   *     whose scores from the vendor went up to 78.
+   *   - It follows the readings of the report, and some of those are worked out themselves: when the scan could not
+   *     count the breaths or time single heartbeats, the breathing rate and the stress index are the usual values for
+   *     the person's age, sex and heart rate, and the oxygen level is the formula estimate. The score then moves
+   *     mostly with the heart rate and the age.
+   *   - Checked on 38 vendor scans of the Aurae sheet (2026-12-03), with the vendor's own readings put in: where the
+   *     vendor's breathing rate was 10 or more (30 scans), the formula was within 2 points of the vendor's score in 17
+   *     and within 3 points in 24, at most 7 points off; where it was 6 or 7 breaths (8 scans), the formula was 3 to 12
+   *     points under the vendor's score.
+   *
+   * v = { hr, breathing, stress (0 to 1), spo2, vo2 }. Returns null without a heart rate, otherwise
+   * { score, band, off: the points taken off by each reading }.
+   */
+  var SCORE = { start: 75, bands: [{ from: 80, label: 'Strong' }, { from: 60, label: 'Building' }, { from: -1, label: 'Low' }] };
+  function compositeScore(v) {
+    function num(x) { return x != null && x !== '' && isFinite(x) ? +x : null; }
+    var hr = num(v && v.hr), br = num(v && v.breathing), st = num(v && v.stress), o2 = num(v && v.spo2), vo2 = num(v && v.vo2);
+    if (hr == null) return null;
+    var off = {
+      heart_rate: 1.8 * Math.max(0, 60 - hr) + 0.12 * Math.max(0, hr - 75),
+      breathing: br == null ? 0 : 3.9 * Math.max(0, 12 - br) + 0.5 * Math.max(0, br - 16),
+      stress: st == null ? 0 : 29.5 * Math.max(0, st - 0.55),
+      oxygen: o2 == null ? 0 : 0.65 * Math.max(0, 98 - o2),
+      vo2_max: vo2 == null ? 0 : 0.37 * Math.max(0, 35 - vo2)
+    };
+    var total = off.heart_rate + off.breathing + off.stress + off.oxygen + off.vo2_max;
+    var score = Math.min(100, Math.max(0, Math.round(SCORE.start - total)));
+    var band = SCORE.bands.filter(function (b) { return score >= b.from; })[0].label;
+    Object.keys(off).forEach(function (k) { off[k] = r(off[k], 2); });
+    return { score: score, band: band, off: off };
+  }
+
+  /*
+   * The stress value of the score (0 to 1). The formula was fitted on the vendor's stress index, a number from 0 to 1;
+   * in the vendor's scans of the Aurae sheet it ran from 0.57 to 0.71, with a middle value of 0.64 (38 scans,
+   * 2026-12-03). The stress index of this page is the Baevsky index, on another scale, so its band (the bands of the
+   * report, report.js BANDS.stress) gives the value:
+   *     150 or below (low or normal)   0.55   nothing taken off
+   *     151 to 500 (elevated)          0.64   the vendor's middle value
+   *     above 500 (high)               0.71   the vendor's highest value
+   * The stress index is taken as a whole number, as the report shows it.
+   */
+  function stressForScore(stressIndex) {
+    if (stressIndex == null || stressIndex === '' || !isFinite(stressIndex)) return null;
+    var si = Math.round(stressIndex);
+    return si < 151 ? 0.55 : si < 501 ? 0.64 : 0.71;
+  }
+
   return { body: body, heart: heart, circulation: circulation, meanArterialPressure: meanArterialPressure, pnn50FromRmssd: pnn50FromRmssd,
-    typicalVariation: typicalVariation, typicalBreathing: typicalBreathing, round: r };
+    typicalVariation: typicalVariation, typicalBreathing: typicalBreathing, compositeScore: compositeScore, stressForScore: stressForScore, round: r };
 });

@@ -94,7 +94,8 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
   console.log('  cards on screen:', out.shown.join(' | '));
   console.log('  summary', JSON.stringify(out.summary), '| posture', out.values.posture, '| values sent', Object.keys(out.values).length);
   console.log('  sending: page says "' + out.saved + '" (' + out.status + '); deliveries caught', sent.length, 'sizes', sent.map(b => b.length).join(', '), '| planned sizes', out.sizes.join(', '), '| signal characters', out.signalChars);
-  if (sent.length) { const first = new URLSearchParams(sent[0]); const rec = JSON.parse(first.get('entry.1263414640')); console.log('  first delivery: kind', rec.kind, 'scan', rec.values.scan_id, 'heart rate', rec.values.heart_rate, 'details chars', (first.get('entry.1546343863') || '').length);
+  if (sent.length) { const first = new URLSearchParams(sent[0]); const rec = JSON.parse(first.get('entry.1263414640')); console.log('  first delivery: kind', rec.kind, 'scan', rec.values.scan_id, 'heart rate', rec.values.heart_rate, 'details chars', (first.get('entry.1546343863') || '').length,
+    '| Twin Composite Health Score', rec.values.composite_score, rec.values.composite_band || '(no band)', 'stress used', rec.values.composite_stress);
     const det = JSON.parse(first.get('entry.1546343863') || '{}'); console.log('  details hold:', Object.keys(det).map(k => k + ' ' + JSON.stringify(det[k]).length).join(', ')); }
   const holds = out.hints.filter(h => h[1] === 'Hold still').length, again = out.hints.filter(h => /starts again/.test(h[1]));
   console.log('  messages under the picture:', out.hints.length, 'changes | "Hold still" came on', holds, 'times | minute started again', out.meta.started_again, 'times' + (again.length ? ' (at ' + again.map(h => h[0] + ' s').join(', ') + ' after the camera opened)' : '') + ' | farthest', JSON.stringify(out.meta.farthest));
