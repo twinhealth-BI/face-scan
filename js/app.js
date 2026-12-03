@@ -82,15 +82,10 @@
     ok = setErr('waist', p.waist_cm != null && p.waist_cm >= 50 && p.waist_cm <= 200
       ? '' : (radio('waist_unit') === 'in' ? 'Enter a waist from 20 to 78 inches.' : 'Enter a waist from 50 to 200 cm.')) && ok;
     p.member_id = Store.clean(form.elements.member_id.value);
-    // device readings are optional, but must make sense when given
-    p.bp_sys = num('bp_sys'); p.bp_dia = num('bp_dia'); p.spo2 = num('spo2'); p.device_pulse = num('device_pulse');
-    var dmsg = '';
-    if ((p.bp_sys == null) !== (p.bp_dia == null)) dmsg = 'Enter both blood pressure numbers, or leave both empty.';
-    else if (p.bp_sys != null && !(p.bp_sys >= 70 && p.bp_sys <= 250 && p.bp_dia >= 40 && p.bp_dia <= 150 && p.bp_sys > p.bp_dia)) dmsg = 'Check the blood pressure numbers. Systolic is the higher one.';
-    else if (p.spo2 != null && !(p.spo2 >= 70 && p.spo2 <= 100)) dmsg = 'Oxygen level is a number from 70 to 100.';
-    else if (p.device_pulse != null && !(p.device_pulse >= 30 && p.device_pulse <= 220)) dmsg = 'Pulse is a number from 30 to 220.';
-    if (dmsg) form.querySelector('details.more').open = true;
-    ok = setErr('device', dmsg) && ok;
+    // Readings from a BP monitor or pulse oximeter: the form asked for them up to version 2.7 (an optional box
+    // under the details). Since 2.8 it does not, so blood pressure and oxygen level are always the ones worked out,
+    // and the sheet's columns for device readings stay empty.
+    p.bp_sys = null; p.bp_dia = null; p.spo2 = null; p.device_pulse = null;
     p.consent = form.elements.consent.checked;
     ok = setErr('consent', p.consent ? '' : 'Tick the box to continue.') && ok;
     return ok ? p : null;

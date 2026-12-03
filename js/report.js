@@ -8,7 +8,8 @@
  *
  * Three kinds of reading, kept apart on the screen and in the PDF:
  *   measured   read by the scan (heart rate; the breathing rate when the breaths can be counted; the variation
- *              readings when single heartbeats can be timed closely enough) or typed in from a device; shown
+ *              readings when single heartbeats can be timed closely enough) or typed in from a device (the
+ *              form has not asked for device readings since version 2.8; the code still takes them); shown
  *              with its typical range and a verdict, and counted in the summary
  *   worked out body and heart numbers from published formulas on the details typed in; shown as tiles
  *   calculated blood pressure, mean arterial pressure and oxygen level when no device reading was typed in;
@@ -151,7 +152,7 @@ window.TwinReport = (function () {
     var bp = { name: 'Blood pressure', about: 'Force of the blood on the walls of the arteries.',
       value: hasBp ? person.bp_sys + '/' + person.bp_dia : null, unit: 'mmHg', typical: 'Below 120/80 mmHg',
       state: hasBp ? (pSys.ok && pDia.ok ? 'in' : 'out') : '',
-      missing: 'Not measured by the scan. Add a reading from a BP monitor.',
+      missing: 'Needs a heart rate from the scan.',
       parts: [{ label: 'Systolic', value: hasBp ? person.bp_sys : null, unit: 'mmHg', bar: BANDS.systolic, place: pSys },
         { label: 'Diastolic', value: hasBp ? person.bp_dia : null, unit: 'mmHg', bar: BANDS.diastolic, place: pDia }] };
     if (!hasBp && has(circ.bp_sys)) {
@@ -169,7 +170,7 @@ window.TwinReport = (function () {
       bp,
       has(person.spo2) || !has(o2Est)
         ? banded('Oxygen level', 'How much oxygen the blood is carrying (SpO2).', has(person.spo2) ? person.spo2 : null, '%', BANDS.spo2, '95% to 100%',
-          { missing: 'Not measured by the scan. Add a reading from a pulse oximeter.' })
+          { missing: 'Needs a clear pulse from the scan.' })
         : estimate('Oxygen level', 'How much oxygen the blood is carrying (SpO2).', [{ value: o2Est }], '%', '', '')
     ];
 
@@ -199,7 +200,7 @@ window.TwinReport = (function () {
         { missing: hr ? 'The formula does not cover this heart rate, age and body size.' : clearer }),
       tile('Stroke volume', 'Blood pumped with each heartbeat.', circ.stroke_volume_ml, 'ml',
         { missing: hr ? 'The formula does not cover this heart rate, age and body size.' : clearer }),
-      tile('Maximum heart rate', '', heart.max_hr, 'bpm'),
+      tile('Maximum heart rate', 'The fastest the heart can beat.', heart.max_hr, 'bpm'),
       tile('Target heart rate', 'Upper limit to aim for during exercise.', has(heart.target_hr) ? 'Up to ' + heart.target_hr : null, 'bpm'),
       tile('Heart rate reserve', 'Room between resting and maximum heart rate.', heart.hr_reserve, 'bpm', { missing: clearer })
     ];

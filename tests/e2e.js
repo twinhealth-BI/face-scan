@@ -5,7 +5,7 @@
  * Nothing reaches the real sheet: what the page tries to send is caught here and checked instead
  * (how many deliveries, and that each one is within the size the form accepts).
  *
- * Usage: [NO_DEVICE=1] node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder> [phone|laptop] [label] [url]
+ * Usage: node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder> [phone|laptop] [label] [url]
  */
 const { chromium, devices } = require('playwright');
 const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'http://127.0.0.1:8765/index.html?org=TEST-01'] = process.argv;
@@ -30,11 +30,7 @@ const [, , camFile, expected, shots, kind = 'phone', label = 'run', baseUrl = 'h
   await page.fill('#i-height-cm', '168');
   await page.fill('#i-weight', '73');
   await page.fill('#i-waist', '34');
-  // device readings are typed in unless NO_DEVICE=1 is set (then blood pressure and oxygen show as estimates)
-  if (!process.env.NO_DEVICE) {
-    await page.click('details.more summary');
-    await page.fill('#i-sys', '114'); await page.fill('#i-dia', '74'); await page.fill('#i-spo2', '97'); await page.fill('#i-dpulse', String(Math.round(parseFloat(expected))));
-  }
+  // no device readings: the form has not asked for them since version 2.8 (blood pressure and oxygen are always worked out)
   await page.check('#i-consent');
   await page.click('button[type=submit]');
   await page.waitForSelector('#s-ready.is-on');

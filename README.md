@@ -13,7 +13,8 @@ person's details.
 ## What a person does
 
 1. Details: name, mobile, email, age, sex, height, weight, waist. Optional: Twin member ID, and
-   readings from a BP monitor or pulse oximeter if one is at hand. Consent tick.
+   Consent tick. (Up to version 2.7 there was also an optional box for readings from a BP monitor or
+   pulse oximeter; it was taken out in 2.8.)
 2. Get ready: position (sitting, standing, after a walk, after exercise) and three tips.
 3. Scan: face inside the oval, 60 seconds, progress shown in percent. If the face shifts during the
    minute, the page says so and the minute starts again (see While the camera is on).
@@ -101,7 +102,7 @@ without a shift (see Made-up scans with a weak pulse).
 | RMSSD, pNN50 | The same; measured only on a very clean signal |
 | Max, target and reserve heart rate, heart utilisation, VO2 max | Worked out from heart rate and age |
 | BMI, waist-to-height, ABSI, body fat, lean mass, body water, blood volume, ideal weight, resting energy | Worked out from the details typed in |
-| Blood pressure, oxygen level, mean arterial pressure | From a device when typed in. Otherwise worked out by formula and shown with a line saying so. The scan does not measure them (see Estimates by formula) |
+| Blood pressure, oxygen level, mean arterial pressure | Worked out by formula; the note at the top of Key vitals says they are not measured. The scan does not measure them (see Estimates by formula) |
 | Cardiac output, stroke volume | Worked out by formula from heart rate, age, height and weight (see Estimates by formula) |
 
 Three kinds of reading are kept apart on the screen and in the PDF: measured (with a typical range and
@@ -114,8 +115,9 @@ Every formula is written out in words in `js/calc.js`, and the ranges behind the
 ## Estimates by formula
 
 Blood pressure, mean arterial pressure, cardiac output, stroke volume and oxygen level are not
-measured by the scan. They are worked out by formula so the report is complete. A reading typed in
-from a BP monitor or pulse oximeter always takes their place. SDNN, RMSSD, pNN50 and the stress index
+measured by the scan. They are worked out by formula so the report is complete. (Up to version 2.7 a
+reading typed in from a BP monitor or pulse oximeter took their place; the form no longer asks for
+one.) SDNN, RMSSD, pNN50 and the stress index
 are measured when the scan allows it, and the breathing rate is counted when the scan shows it; when
 it does not, the usual value for the person is shown.
 `SHOW_ESTIMATES: false` in `js/config.js` hides all of them, and the usual breathing rate.
@@ -303,7 +305,9 @@ What this estimate can and cannot tell (`node tests/test_calc.js` checks the ari
 **Checking the estimates against devices.** The sheet keeps each estimate in its own column, next to
 the device reading when one was typed in. The Accuracy check tab compares them: average gap between
 estimate and cuff, share within 10 mmHg, and how many cuff readings of 140 or above also had an
-estimate of 140 or above.
+estimate of 140 or above. Since version 2.8 the form does not ask for device readings, so these
+columns stay empty for new scans, and a check against a device has to be noted by hand next to the
+scan's row.
 
 ## How the scan reads the pulse
 
@@ -387,7 +391,8 @@ skin was about 10 times noisier than in the test scans used until then. Version 
 23 of the camera's 30 frames a second, and its three skin boxes shifted a little each time the face
 was found again. Version 2.0 (steps 1 to 4 above) was built from those measurements. A check of
 version 2.0 against a pulse device on real faces is still to be done; the Accuracy check tab of the
-sheet does it whenever a device pulse is typed in before the scan.
+sheet does it for the scans of up to version 2.7 in which a device pulse was typed in before the scan
+(the form no longer asks for one since 2.8).
 
 **First real scan with version 2.0** (2026-12-02, laptop camera, all 36 cells saved with `&diag`):
 heart rate 85, signal Fair. The pulse was 0.047% of the skin level in green, with red, green and blue
@@ -647,10 +652,10 @@ node tests/signal_bench.js js/engine.js --n 300 --A 0.5,0.8 --broad      the sam
 node tests/breath_bench.js js/engine.js      breathing rate on made-up signs: how often a rate is given without breathing, how often and how close with it
 python3 tests/make_test_video.py <folder> <name> --picture face.png --kind mac --hr 72 --pulse 0.06      a realistic test video with a known pulse
 node tests/run_video.js <folder> <name>                  capture and engine on such a video
-node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder>     whole page in a browser with the video as the camera (NO_DEVICE=1 in front: no device readings typed in, so the calculated values show)
+node tests/e2e.js <camera file .y4m> <expected bpm> <pictures folder>     whole page in a browser with the video as the camera
 python3 tests/move_video.py <steady .y4m> <out .y4m> shift|shake|shade      the same video with the face shifting 20 seconds in, shaking like a phone in the hand, or with a bright light coming into the picture, for e2e
 node tests/run_engine.js <traces folder> <scans.csv>     engine against the earlier synthetic scans (three-box format)
-node tests/shot_results.js <pictures folder>             pictures of the screens and two PDFs: with device readings, and with calculated values
+node tests/shot_results.js <pictures folder>             pictures of the screens and three PDFs: a clear reading, a scan with some readings missing, and a weak reading
 node tests/width_check.js <pictures folder>              every screen at nine widths, 320 to 1280: nothing may stick out sideways
 node tests/wording_check.js <pictures folder>            phone or computer wording on phones, a tablet and laptops
 ```

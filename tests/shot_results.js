@@ -24,7 +24,8 @@ const [, , out = '.', kind = 'phone', url = 'http://127.0.0.1:8765/index.html?no
   await page.waitForSelector('#s-ready.is-on');
   await page.screenshot({ path: `${out}/${kind}_2_ready.png`, fullPage: true });
 
-  const person = { name: 'Asha Raman', age: 38, sex: 'Male', height_cm: 168, weight_kg: 73, waist_cm: 86.4, bp_sys: 118, bp_dia: 78, spo2: 96, device_pulse: 71, posture: 'Sitting' };
+  // no device readings: the form has not asked for them since version 2.8
+  const person = { name: 'Asha Raman', age: 38, sex: 'Male', height_cm: 168, weight_kg: 73, waist_cm: 86.4, bp_sys: null, bp_dia: null, spo2: null, device_pulse: null, posture: 'Sitting' };
   const full = { ok: true, grade: 'High', heart_rate: 72.3, hrv: { sdnn_ms: 41.2, rmssd_ms: 33.5, pnn50_pct: 12.4, stress_index: 162, stress_level: 'Elevated' }, breathing: { ok: true, rate: 15.2 } };
   const partial = { ok: true, grade: 'Medium', heart_rate: 104.2, hrv: null, breathing: { ok: false } };
   // a scan with nothing typed in from a device: blood pressure, oxygen and breathing show as estimates

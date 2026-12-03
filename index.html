@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" href="img/twin-mark.png">
 <!-- ?v= is the page version (js/config.js). Change it with every release, so a browser that has
      been here before never mixes old and new files. -->
-<link rel="stylesheet" href="css/style.css?v=2.7">
+<link rel="stylesheet" href="css/style.css?v=2.8">
 <script>
   // A few sentences name the device ("hold the phone", "tilt the screen"). Phone wording is the
   // default. Computer wording is used only when both signs agree: the browser does not call itself
@@ -123,20 +123,6 @@
         <input id="i-member" name="member_id" type="text" inputmode="numeric" autocomplete="off">
       </div>
 
-      <details class="more">
-        <summary>Add readings from a BP monitor or pulse oximeter</summary>
-        <p class="help">The scan does not measure blood pressure or oxygen level. If you have a device with you, take the reading now and enter it. It will appear on your report.</p>
-        <div class="pair">
-          <div class="field"><label for="i-sys">Systolic</label><div class="with-suffix"><input id="i-sys" name="bp_sys" type="number" inputmode="numeric"><span class="suffix">mmHg</span></div></div>
-          <div class="field"><label for="i-dia">Diastolic</label><div class="with-suffix"><input id="i-dia" name="bp_dia" type="number" inputmode="numeric"><span class="suffix">mmHg</span></div></div>
-        </div>
-        <div class="pair">
-          <div class="field"><label for="i-spo2">Oxygen level</label><div class="with-suffix"><input id="i-spo2" name="spo2" type="number" inputmode="numeric"><span class="suffix">%</span></div></div>
-          <div class="field"><label for="i-dpulse">Pulse on device</label><div class="with-suffix"><input id="i-dpulse" name="device_pulse" type="number" inputmode="numeric"><span class="suffix">bpm</span></div></div>
-        </div>
-        <p class="err" data-for="device"></p>
-      </details>
-
       <label class="check">
         <input type="checkbox" name="consent" id="i-consent" required>
         <span>I agree to Twin Health using these details and my scan readings to prepare my report and to improve the scan.</span>
@@ -231,13 +217,13 @@
   </footer>
 </main>
 
-<script src="js/config.js?v=2.7"></script>
-<script src="js/engine.js?v=2.7"></script>
-<script src="js/calc.js?v=2.7"></script>
-<script src="js/track.js?v=2.7"></script>
-<script src="js/camera.js?v=2.7"></script>
-<script src="js/store.js?v=2.7"></script>
-<script src="js/report.js?v=2.7"></script>
-<script src="js/app.js?v=2.7"></script>
+<script src="js/config.js?v=2.8"></script>
+<script src="js/engine.js?v=2.8"></script>
+<script src="js/calc.js?v=2.8"></script>
+<script src="js/track.js?v=2.8"></script>
+<script src="js/camera.js?v=2.8"></script>
+<script src="js/store.js?v=2.8"></script>
+<script src="js/report.js?v=2.8"></script>
+<script src="js/app.js?v=2.8"></script>
 </body>
 </html>
