@@ -34,9 +34,10 @@
  *
  * Since version 3.0 the top of the results, and a box at the top of the PDF, is the Twin Composite Health Score
  * (calc.js, compositeScore): 0 to 100, worked out from the heart rate, breathing rate, stress index, oxygen level and
- * VO2 max as this report shows them, with its band (Strong, Building, Low) and a line saying what it is worked out from.
- * With a weak heart rate it has no band and the line says the score may be off. The count of readings in their typical
- * range, the top up to version 2.9, is the line under it, and the whole top again when there is no heart rate.
+ * VO2 max as this report shows them, with its band (Strong, Building, Low). With a weak heart rate it has no band.
+ * It is Twin's own score, so since version 3.1 no line says what it is worked out from (3.0 had one). The count of
+ * readings in their typical range, the top up to version 2.9, is the line under it, and the whole top again when there
+ * is no heart rate.
  */
 window.TwinReport = (function () {
   'use strict';
@@ -327,11 +328,7 @@ window.TwinReport = (function () {
       '<text x="60" y="58" class="sum-num">' + esc(num) + '</text><text x="60" y="78" class="sum-of">' + esc(under) + '</text></svg>';
   }
   var BAND_TONE = { Strong: 'is-strong', Building: 'is-building', Low: 'is-low' };
-  // the line under the score (also on the PDF): what it is worked out from
-  function scoreNote(sc) {
-    return 'Worked out from your heart rate, breathing rate, stress index, oxygen level and VO2 max.' +
-      (sc.weak ? ' The heart rate is from a weak pulse signal, so the score may be off.' : '');
-  }
+  // the score is Twin's own: shown with its band only, without a line on what it is worked out from (version 3.0 had one)
   function countLine(s) {
     return s.inRange + ' of ' + s.counted + (s.counted === 1 ? ' reading is' : ' readings are') + ' in the typical range.';
   }
@@ -349,7 +346,7 @@ window.TwinReport = (function () {
       h += '<section class="summary">' + ringSvg(sc.value / 100, sc.value, 'of 100', tone) +
         '<div class="sum-text"><h2>Twin Composite Health Score</h2>' +
         (sc.band ? '<p class="sum-band ' + tone + '">' + esc(sc.band) + '</p>' : '') +
-        '<p>' + esc(scoreNote(sc)) + '</p>' + (s.counted ? '<p class="sum-count">' + esc(countLine(s)) + '</p>' : '') + '</div></section>';
+        (s.counted ? '<p class="sum-count">' + esc(countLine(s)) + '</p>' : '') + '</div></section>';
     } else {
       h += '<section class="summary">' + ringSvg(share, s.inRange, 'of ' + s.counted, '') +
         '<div class="sum-text"><h2>' + s.inRange + ' of ' + s.counted + ' readings are in the typical range</h2>' +
@@ -455,22 +452,17 @@ window.TwinReport = (function () {
       });
       y += boxH + 9;
 
-      // ---- the Twin Composite Health Score (since version 3.0): name and what it is worked out from on the left,
-      // the number and its band on the right
+      // ---- the Twin Composite Health Score (since version 3.0): its name on the left, the number and its band on the right
       var sc = model.score;
       if (sc) {
-        var rx = PW - M - 6, bandTone = sc.band === 'Strong' ? GREEN : sc.band === 'Low' ? AMBER : sc.band ? NAVY : MUTED;
-        doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
-        var scLines = doc.splitTextToSize(latin(scoreNote(sc)), PW - 2 * M - 60);
-        var scH = Math.max(23, 15 + scLines.length * 3.8);
+        var rx = PW - M - 6, scH = 22, bandTone = sc.band === 'Strong' ? GREEN : sc.band === 'Low' ? AMBER : sc.band ? NAVY : MUTED;
         doc.setDrawColor(210, 214, 228); doc.setLineWidth(0.3); fill([255, 255, 255]);
         doc.roundedRect(M, y, PW - 2 * M, scH, 3, 3, 'FD');
-        doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); color(NAVY); doc.text('Twin Composite Health Score', M + 6, y + 8.5);
-        doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); color(MUTED); doc.text(scLines, M + 6, y + 14);
-        doc.setFontSize(9.5); doc.text('of 100', rx, y + 12, { align: 'right' });
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(13); color(NAVY); doc.text('Twin Composite Health Score', M + 6, y + 12.8);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); color(MUTED); doc.text('of 100', rx, y + 11.5, { align: 'right' });
         var ofW = doc.getTextWidth('of 100');
-        doc.setFont('helvetica', 'bold'); doc.setFontSize(26); color(INK); doc.text(String(sc.value), rx - ofW - 2, y + 12, { align: 'right' });
-        if (sc.band) { doc.setFontSize(10.5); color(bandTone); doc.text(latin(sc.band), rx, y + 18.5, { align: 'right' }); }
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(26); color(INK); doc.text(String(sc.value), rx - ofW - 2, y + 11.5, { align: 'right' });
+        if (sc.band) { doc.setFontSize(10.5); color(bandTone); doc.text(latin(sc.band), rx, y + 17.5, { align: 'right' }); }
         y += scH + 9;
       }
 

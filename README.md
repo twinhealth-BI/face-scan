@@ -118,9 +118,10 @@ Every formula is written out in words in `js/calc.js`, and the ranges behind the
 
 Since version 3.0 the results open with the Twin Composite Health Score: one number from 0 to 100,
 worked out from five readings of the report with the formula of the Twin Health Score methodology
-(`compositeScore` in `js/calc.js`). The ring at the top shows it with its band and one line saying what
-it is worked out from; the count of readings in their typical range, the top up to version 2.9, is the
-line under it. The PDF has it in a box under the name. It is saved with every scan that has a heart rate.
+(`compositeScore` in `js/calc.js`). The ring at the top shows it with its band; the count of readings in
+their typical range, the top up to version 2.9, is the line under it. The PDF has it in a box under the
+name. It is Twin's own score, so since version 3.1 no line says what it is worked out from (3.0 had
+one). It is saved with every scan that has a heart rate.
 
 | Part | Points | Basis |
 |---|---|---|
@@ -136,7 +137,7 @@ Bands: Strong 80 and above, Building 60 to 79, Low below 60.
 
 | Reading | Taken from |
 |---|---|
-| Heart rate | The scan. A weak reading counts too; the score then has no band, and its line says the score may be off |
+| Heart rate | The scan. A weak reading counts too; the score then has no band |
 | Breathing rate | Counted by the scan, or else the usual value for age, sex and heart rate |
 | Stress | The stress index measured by the scan, or else its usual value, put on the 0-to-1 scale (below) |
 | Oxygen level | The formula estimate |
